@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
 import { parseSpreadsheet } from '../../utils/csvParser';
-import { X, Upload, CheckCircle2, AlertCircle, FileSpreadsheet } from 'lucide-react';
+import { X, Upload, CheckCircle2, AlertCircle, FileSpreadsheet, Download } from 'lucide-react';
 import { db, isFirebaseConfigured } from '../../config/firebase';
 import { writeBatch, doc, collection, serverTimestamp } from 'firebase/firestore';
 
@@ -45,6 +46,8 @@ export default function BulkImportModal({
   const [file, setFile] = useState(null);
   const [headers, setHeaders] = useState([]);
   const [parsedRows, setParsedRows] = useState([]);
+  const [sheetNames, setSheetNames] = useState([]);
+  const [activeSheet, setActiveSheet] = useState('');
   const [columnMapping, setColumnMapping] = useState({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -52,24 +55,88 @@ export default function BulkImportModal({
 
   if (!isOpen) return null;
 
-  const handleFileChange = async (e) => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
+  const handleDownloadSampleExcel = () => {
+    const sampleData = [
+      {
+        'Full Name': 'Tanvir Ahmed',
+        'Bangla Name': 'তানভীর আহমেদ',
+        'ID Number': 'EMP-2026-001',
+        'Department': 'Engineering',
+        'Designation': 'Software Engineer',
+        'Role Type': 'Employee',
+        'Blood Group': 'B+',
+        'Gender': 'Male',
+        'Date of Birth': '1996-05-14',
+        'Father Name': 'Md. Rafiqul Islam',
+        'Mother Name': 'Nasima Begum',
+        'Phone': '01711-000001',
+        'Email': 'tanvir@company.com',
+        'Joining Date': '2024-01-10',
+        'Valid Thru': '2027-12-31',
+        'Address': 'Dhanmondi, Dhaka-1205',
+      },
+      {
+        'Full Name': 'Nusrat Jahan',
+        'Bangla Name': 'নুসরাত জাহান',
+        'ID Number': 'EMP-2026-002',
+        'Department': 'Human Resources',
+        'Designation': 'HR Executive',
+        'Role Type': 'Employee',
+        'Blood Group': 'O+',
+        'Gender': 'Female',
+        'Date of Birth': '1998-09-22',
+        'Father Name': 'Kamrul Hasan',
+        'Mother Name': 'Salma Akter',
+        'Phone': '01811-000002',
+        'Email': 'nusrat@company.com',
+        'Joining Date': '2025-03-01',
+        'Valid Thru': '2027-12-31',
+        'Address': 'Uttara, Dhaka-1230',
+      },
+    ];
 
-    setFile(selectedFile);
+    const worksheet = XLSX.utils.json_to_sheet(sampleData);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Employees');
+    XLSX.writeFile(workbook, 'ID_Card_Import_Template.xlsx');
+  };
+
+  const loadParsedFile = async (selectedFile, targetSheet) => {
     setError(null);
     setLoading(true);
 
     try {
-      const { headers: parsedHeaders, rows, suggestedMapping } = await parseSpreadsheet(selectedFile);
+      const {
+        headers: parsedHeaders,
+        rows,
+        suggestedMapping,
+        sheetNames: sheets = [],
+        activeSheet: currentSheet = '',
+      } = await parseSpreadsheet(selectedFile, targetSheet);
       setHeaders(parsedHeaders);
       setParsedRows(rows);
+      setSheetNames(sheets);
+      setActiveSheet(currentSheet);
       setColumnMapping(suggestedMapping);
     } catch (err) {
       setError(err.message || 'Failed to read spreadsheet file');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleFileChange = async (e) => {
+    const selectedFile = e.target.files?.[0];
+    if (!selectedFile) return;
+
+    setFile(selectedFile);
+    await loadParsedFile(selectedFile);
+  };
+
+  const handleSheetChange = async (e) => {
+    const nextSheet = e.target.value;
+    if (!file || !nextSheet) return;
+    await loadParsedFile(file, nextSheet);
   };
 
   const handleMappingChange = (fieldKey, headerName) => {
@@ -103,13 +170,15 @@ export default function BulkImportModal({
 
         return {
           id: `rec-${Date.now()}-${index}`,
-          templateId: templateId || 'default',
+          templateId: templateId || 'tpl-corporate',
           fullName,
+          nameBangla: customFields.nameBangla || '',
           idNumber,
           photoUrl: photoUrl || null,
           customFields,
           printStatus: 'pending',
           createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
         };
       }).filter((r) => r.fullName.length > 0);
 
@@ -129,10 +198,12 @@ export default function BulkImportModal({
 
           chunk.forEach((rec) => {
             const docRef = doc(recordsCol);
+            rec.id = docRef.id;
             batch.set(docRef, {
               ...rec,
               id: docRef.id,
               createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
             });
           });
 
@@ -180,37 +251,72 @@ export default function BulkImportModal({
 
           {/* File Picker */}
           {!file ? (
-            <label className="border-2 border-dashed border-slate-700 hover:border-indigo-500/50 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-800/40 hover:bg-slate-800/60 transition-colors">
-              <Upload className="w-8 h-8 text-indigo-400 mb-2" />
-              <p className="font-medium text-slate-200">Click to upload or drag & drop</p>
-              <p className="text-slate-400 text-[11px] mt-1">
-                Supports CSV, TSV, or Excel (.xlsx, .xls) up to thousands of records
-              </p>
-              <input
-                type="file"
-                accept=".csv,.tsv,.xlsx,.xls"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </label>
+            <div className="space-y-3">
+              <label className="border-2 border-dashed border-slate-700 hover:border-indigo-500/50 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-800/40 hover:bg-slate-800/60 transition-colors text-center">
+                <Upload className="w-8 h-8 text-indigo-400 mb-2" />
+                <p className="font-medium text-slate-200">Click to upload or drag &amp; drop Excel / CSV</p>
+                <p className="text-slate-400 text-[11px] mt-1">
+                  Supports Excel (.xlsx, .xls) &amp; CSV/TSV up to thousands of records
+                </p>
+                <input
+                  type="file"
+                  accept=".xlsx,.xls,.ods,.csv,.tsv"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+              </label>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 bg-slate-800/40 border border-slate-800 rounded-xl p-3">
+                <span className="text-slate-400 text-[11px]">
+                  Need a ready-to-fill Excel format with all supported columns?
+                </span>
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleExcel}
+                  className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-medium transition-colors shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Sample Excel (.xlsx)</span>
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between bg-slate-800/60 p-3 rounded-xl border border-slate-700">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span className="font-medium text-slate-200">{file.name}</span>
-                  <span className="text-slate-400">({parsedRows.length} rows detected)</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-800/60 p-3 rounded-xl border border-slate-700">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="font-medium text-slate-200 truncate">{file.name}</span>
+                  <span className="text-slate-400 shrink-0">({parsedRows.length} rows)</span>
                 </div>
-                <button
-                  onClick={() => {
-                    setFile(null);
-                    setHeaders([]);
-                    setParsedRows([]);
-                  }}
-                  className="text-slate-400 hover:text-red-400 text-[11px]"
-                >
-                  Change File
-                </button>
+                <div className="flex items-center gap-2">
+                  {sheetNames.length > 1 && (
+                    <select
+                      value={activeSheet}
+                      onChange={handleSheetChange}
+                      className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-indigo-500"
+                      title="Select Excel Worksheet"
+                    >
+                      {sheetNames.map((s) => (
+                        <option key={s} value={s}>
+                          Sheet: {s}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFile(null);
+                      setHeaders([]);
+                      setParsedRows([]);
+                      setSheetNames([]);
+                      setActiveSheet('');
+                    }}
+                    className="text-slate-400 hover:text-red-400 text-[11px] font-medium"
+                  >
+                    Change File
+                  </button>
+                </div>
               </div>
 
               {/* Column Mapping Section */}

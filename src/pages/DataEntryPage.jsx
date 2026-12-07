@@ -21,10 +21,12 @@ import {
   FileText,
   Building2,
   UserPlus,
+  FileSpreadsheet,
 } from 'lucide-react';
 import PhotoCropModal from '../components/records/PhotoCropModal';
 import PrintPreviewModal from '../components/print/PrintPreviewModal';
 import CompanyInfoForm from '../components/records/CompanyInfoForm';
+import BulkImportModal from '../components/records/BulkImportModal';
 import { DEFAULT_TEMPLATES, DEFAULT_TEMPLATE } from '../constants/printSpecs';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
@@ -91,6 +93,7 @@ export default function DataEntryPage() {
   // Modals
   const [isCropOpen, setIsCropOpen] = useState(false);
   const [isPrintOpen, setIsPrintOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [cropImageSrc, setCropImageSrc] = useState(null);
 
   const showToast = (message, type = 'success') => {
@@ -384,6 +387,16 @@ export default function DataEntryPage() {
         {/* Action Buttons Top (only for Card Entry) */}
         {activeTab === 'cards' && (
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 text-xs w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => setIsImportOpen(true)}
+              disabled={loading}
+              className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600/20 hover:bg-teal-600/30 text-teal-300 border border-teal-500/30 font-medium transition-colors"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-teal-400 shrink-0" />
+              <span>Import Excel</span>
+            </button>
+
             <button
               onClick={handleSaveAndNew}
               disabled={loading}
@@ -1310,6 +1323,26 @@ export default function DataEntryPage() {
           onMarkPrinted={() => setFormData((prev) => ({ ...prev, printStatus: 'printed' }))}
         />
       )}
+
+      {/* Excel / CSV Bulk Import Modal */}
+      <BulkImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        orgId={currentUser?.uid}
+        templateId={formData.templateId || 'tpl-corporate'}
+        onImportComplete={(importedList) => {
+          try {
+            const stored = localStorage.getItem('id_studio_records');
+            const existing = stored ? JSON.parse(stored) : [];
+            localStorage.setItem(
+              'id_studio_records',
+              JSON.stringify([...importedList, ...existing])
+            );
+          } catch (e) {}
+          showToast(`Successfully imported ${importedList.length} records from Excel!`);
+          setTimeout(() => navigate('/records'), 900);
+        }}
+      />
     </div>
   );
 }

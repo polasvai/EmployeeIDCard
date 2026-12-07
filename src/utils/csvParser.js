@@ -57,9 +57,10 @@ export function autoMapColumns(headers) {
 /**
  * Parse any CSV or Excel (.xlsx, .xls) file in the browser client-side.
  * @param {File} file
- * @returns {Promise<{ headers: string[], rows: object[], suggestedMapping: object }>}
+ * @param {string} [selectedSheetName]
+ * @returns {Promise<{ headers: string[], rows: object[], suggestedMapping: object, sheetNames?: string[], activeSheet?: string }>}
  */
-export async function parseSpreadsheet(file) {
+export async function parseSpreadsheet(file, selectedSheetName) {
   const extension = file.name.split('.').pop().toLowerCase();
 
   if (extension === 'csv' || extension === 'tsv' || extension === 'txt') {
@@ -71,22 +72,26 @@ export async function parseSpreadsheet(file) {
           const headers = results.meta.fields ? results.meta.fields.filter(Boolean) : [];
           const rows = results.data;
           const suggestedMapping = autoMapColumns(headers);
-          resolve({ headers, rows, suggestedMapping });
+          resolve({ headers, rows, suggestedMapping, sheetNames: [], activeSheet: '' });
         },
         error: (err) => reject(err),
       });
     });
   } else if (['xlsx', 'xls', 'ods'].includes(extension)) {
     const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: 'array' });
-    const firstSheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[firstSheetName];
-    const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+    const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+    const sheetNames = workbook.SheetNames || [];
+    const activeSheet =
+      selectedSheetName && sheetNames.includes(selectedSheetName)
+        ? selectedSheetName
+        : sheetNames[0];
+    const worksheet = workbook.Sheets[activeSheet];
+    const rows = XLSX.utils.sheet_to_json(worksheet, { defval: '', raw: false });
 
     const headers = rows.length > 0 ? Object.keys(rows[0]) : [];
     const suggestedMapping = autoMapColumns(headers);
-    return { headers, rows, suggestedMapping };
+    return { headers, rows, suggestedMapping, sheetNames, activeSheet };
   } else {
-    throw new Error(`Unsupported file format (.${extension}). Please upload .csv or .xlsx`);
+    throw new Error(`Unsupported file format (.${extension}). Please upload .csv, .xlsx, or .xls`);
   }
 }
