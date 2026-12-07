@@ -308,6 +308,7 @@ export default function DataEntryPage() {
         await setDoc(docRef, {
           ...recordToSave,
           orgId: targetOrgId,
+          createdBy: formData.createdBy || currentUser?.email || '',
           updatedAt: serverTimestamp(),
         });
 

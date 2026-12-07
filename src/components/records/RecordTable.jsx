@@ -103,7 +103,10 @@ export default function RecordTable({
       r.customFields?.nameBangla?.includes(searchTerm) ||
       r.idNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       r.customFields?.department?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.orgName?.toLowerCase().includes(searchTerm.toLowerCase());
+      r.orgName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.createdByEmail?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.sharedSummary?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.sharedType?.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesStatus =
       statusFilter === 'all'
@@ -114,6 +117,24 @@ export default function RecordTable({
 
     return matchesSearch && matchesStatus;
   });
+
+  const formatShortDate = (val) => {
+    if (!val) return '';
+    let d = null;
+    if (typeof val === 'string' || typeof val === 'number') {
+      d = new Date(val);
+    } else if (typeof val?.toDate === 'function') {
+      d = val.toDate();
+    } else if (typeof val?.seconds === 'number') {
+      d = new Date(val.seconds * 1000);
+    }
+    if (!d || Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  };
 
   const sortedFiltered = React.useMemo(() => {
     if (!sortConfig.key) return filtered;
@@ -130,6 +151,12 @@ export default function RecordTable({
           return rec.customFields?.bloodGroup || '';
         case 'printStatus':
           return rec.printStatus || 'pending';
+        case 'created':
+          return rec.createdByEmail || rec.createdBy || rec.orgName || '';
+        case 'shared':
+          return rec.sharedSummary || '';
+        case 'sharedType':
+          return rec.sharedType || 'None';
         default:
           return '';
       }
@@ -320,7 +347,7 @@ export default function RecordTable({
 
       {/* Table */}
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs min-w-[700px]">
+        <table className={`w-full text-left text-xs ${showOrganization ? 'min-w-[980px]' : 'min-w-[700px]'}`}>
           <thead className="bg-slate-800/60 text-slate-400 font-semibold uppercase tracking-wider text-[11px] border-b border-slate-800">
             <tr>
               <th className="p-3 w-10 text-center">
@@ -366,13 +393,38 @@ export default function RecordTable({
               >
                 Print Status {renderSortIcon('printStatus')}
               </th>
+              {showOrganization && (
+                <>
+                  <th
+                    onClick={() => handleSort('created')}
+                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                    title="Sort by Creator / Created Date"
+                  >
+                    Created {renderSortIcon('created')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('shared')}
+                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                    title="Sort by Shared User"
+                  >
+                    Shared {renderSortIcon('shared')}
+                  </th>
+                  <th
+                    onClick={() => handleSort('sharedType')}
+                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                    title="Sort by Shared Type"
+                  >
+                    Shared Type {renderSortIcon('sharedType')}
+                  </th>
+                </>
+              )}
               <th className="p-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/80 text-slate-200">
             {sortedFiltered.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-12 text-center text-slate-400">
+                <td colSpan={showOrganization ? 10 : 7} className="p-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <User className="w-8 h-8 text-slate-600" />
                     <p className="font-medium">No records match your search or filter.</p>
@@ -536,6 +588,61 @@ export default function RecordTable({
 
                     {/* Print Status */}
                     <td className="p-3">{renderStatusBadge(record.printStatus)}</td>
+
+                    {/* Super Admin Only Columns: Created, Shared, Shared Type */}
+                    {showOrganization && (
+                      <>
+                        {/* Created */}
+                        <td className="p-3">
+                          <div className="space-y-0.5 max-w-[170px]">
+                            <p className="text-[11px] font-medium text-slate-200 truncate font-mono" title={record.createdByEmail || record.createdBy || record.orgName}>
+                              {record.createdByEmail || record.createdBy || record.orgName || '—'}
+                            </p>
+                            {formatShortDate(record.createdAt) && (
+                              <p className="text-[10px] text-slate-500 font-mono">
+                                {formatShortDate(record.createdAt)}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Shared */}
+                        <td className="p-3">
+                          <div className="max-w-[180px]">
+                            {record.sharedSummary && record.sharedSummary !== '—' ? (
+                              <p
+                                className="text-[11px] text-indigo-300 font-mono truncate"
+                                title={record.sharedSummary}
+                              >
+                                {record.sharedSummary}
+                              </p>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Shared Type */}
+                        <td className="p-3">
+                          {record.sharedType === 'Live Share' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold whitespace-nowrap">
+                              <Link2 className="w-2.5 h-2.5" />
+                              Live Share
+                            </span>
+                          ) : record.sharedType === 'Copied' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold whitespace-nowrap">
+                              Copied
+                            </span>
+                          ) : record.sharedType === 'Transferred' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold whitespace-nowrap">
+                              Transferred
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">None</span>
+                          )}
+                        </td>
+                      </>
+                    )}
 
                     {/* Actions */}
                     <td className="p-3 text-right">

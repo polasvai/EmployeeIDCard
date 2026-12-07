@@ -115,32 +115,97 @@ export default function RecordsPage() {
           const allRecs = [];
           const tplMapByOrg = {};
           const orgList = [];
+          const allGrants = [];
+          const uidEmailMap = {};
 
-          await Promise.all(
+          (allUsers || []).forEach((u) => {
+            if (u.uid && u.email) uidEmailMap[u.uid] = u.email;
+            if (u.orgId && u.email) uidEmailMap[u.orgId] = u.email;
+          });
+
+          const orgResults = await Promise.all(
             orgsSnap.docs.map(async (orgDoc) => {
               const orgData = orgDoc.data() || {};
               const orgName = orgData.name || orgData.ownerEmail || orgDoc.id;
+              const orgEmail = orgData.ownerEmail || orgData.email || '';
+              if (orgEmail) {
+                uidEmailMap[orgDoc.id] = orgEmail;
+                if (orgData.ownerUid) uidEmailMap[orgData.ownerUid] = orgEmail;
+              }
               orgList.push({ id: orgDoc.id, ...orgData, name: orgName });
 
-              const [recsSnap, tplsSnap] = await Promise.all([
+              const [recsSnap, tplsSnap, grantsSnap] = await Promise.all([
                 getDocs(collection(db, 'organizations', orgDoc.id, 'records')),
                 getDocs(collection(db, 'organizations', orgDoc.id, 'templates')).catch(() => null),
+                getDocs(collection(db, 'organizations', orgDoc.id, 'sharedAccess')).catch(() => null),
               ]);
-
-              recsSnap.docs.forEach((d) => {
-                allRecs.push({
-                  id: d.id,
-                  orgId: orgDoc.id,
-                  orgName,
-                  ...d.data(),
-                });
-              });
 
               if (tplsSnap && !tplsSnap.empty) {
                 tplMapByOrg[orgDoc.id] = tplsSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
               }
+              if (grantsSnap && !grantsSnap.empty) {
+                grantsSnap.docs.forEach((gd) => {
+                  const gdData = gd.data() || {};
+                  allGrants.push({
+                    sourceOrgId: gdData.sourceOrgId || gd.id,
+                    targetOrgId: orgDoc.id,
+                    targetUid: gdData.targetUid || orgDoc.id,
+                    targetEmail: gdData.targetEmail || orgEmail || orgDoc.id,
+                    scope: gdData.scope || 'all',
+                    recordIds: Array.isArray(gdData.recordIds) ? gdData.recordIds : [],
+                  });
+                });
+              }
+
+              return { orgDoc, orgData, orgName, orgEmail, recsSnap };
             })
           );
+
+          orgResults.forEach(({ orgDoc, orgData, orgName, orgEmail, recsSnap }) => {
+            const orgWideSharedUids = Array.isArray(orgData.sharedWithUids) ? orgData.sharedWithUids : [];
+            const orgGrants = allGrants.filter((g) => g.sourceOrgId === orgDoc.id);
+
+            recsSnap.docs.forEach((d) => {
+              const data = d.data() || {};
+              const recSharedUids = Array.isArray(data.sharedWithUids) ? data.sharedWithUids : [];
+
+              // Resolve all recipients this record is live-shared with
+              const liveRecipientSet = new Set();
+              orgGrants.forEach((g) => {
+                if (g.scope === 'all' || g.recordIds.includes(d.id)) {
+                  liveRecipientSet.add(g.targetEmail || uidEmailMap[g.targetUid] || g.targetOrgId);
+                }
+              });
+              orgWideSharedUids.forEach((u) => {
+                liveRecipientSet.add(uidEmailMap[u] || u);
+              });
+              recSharedUids.forEach((u) => {
+                liveRecipientSet.add(uidEmailMap[u] || u);
+              });
+
+              const liveRecipients = Array.from(liveRecipientSet).filter(Boolean);
+              let sharedSummary = '—';
+              let sharedType = 'None';
+
+              if (liveRecipients.length > 0) {
+                sharedSummary = liveRecipients.join(', ');
+                sharedType = 'Live Share';
+              } else if (data.sharedFromEmail || data.sharedFromOrgId || data.sharedBySuperAdmin) {
+                sharedSummary = `From: ${data.sharedFromEmail || data.sharedFromOrgId}`;
+                sharedType = data.shareType === 'move' ? 'Transferred' : 'Copied';
+              }
+
+              allRecs.push({
+                id: d.id,
+                orgId: orgDoc.id,
+                orgName,
+                createdByEmail: data.createdBy || orgEmail || orgName,
+                sharedSummary,
+                sharedType,
+                ...data,
+              });
+            });
+          });
 
           setDiscoveredOrgs(orgList);
           setOrgTemplatesMap(tplMapByOrg);
