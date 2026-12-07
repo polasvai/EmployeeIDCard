@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import RecordTable from '../components/records/RecordTable';
 import RecordViewModal from '../components/records/RecordViewModal';
 import BulkImportModal from '../components/records/BulkImportModal';
+import ShareRecordsModal from '../components/records/ShareRecordsModal';
 import PhotoCropModal from '../components/records/PhotoCropModal';
 import PrintPreviewModal from '../components/print/PrintPreviewModal';
 import { DEFAULT_TEMPLATE, DEFAULT_TEMPLATES } from '../constants/printSpecs';
@@ -27,6 +28,7 @@ import {
   X,
   Building2,
   RefreshCw,
+  Share2,
 } from 'lucide-react';
 import { compressImageFile } from '../utils/imageProcessor';
 import { deletePortraitPhoto } from '../services/storageService';
@@ -40,6 +42,7 @@ export default function RecordsPage() {
     currentUser,
     organization,
     allOrganizations,
+    allUsers,
     refreshAdminDirectory,
     isSuperAdmin,
   } = useAuth();
@@ -63,6 +66,8 @@ export default function RecordsPage() {
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [isCropOpen, setIsCropOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  const [sharePreselectedRecords, setSharePreselectedRecords] = useState([]);
   const [activeCropRecord, setActiveCropRecord] = useState(null);
   const [viewRecord, setViewRecord] = useState(null);
   const [printTargetIds, setPrintTargetIds] = useState([]);
@@ -659,15 +664,30 @@ export default function RecordsPage() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={fetchRecords}
-            disabled={loading}
-            className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30 font-semibold transition-colors disabled:opacity-60 shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>{loading ? 'Loading...' : 'Reload All Records'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSharePreselectedRecords([]);
+                setIsShareOpen(true);
+              }}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-200 border border-indigo-500/40 font-semibold transition-colors"
+              title="Share records from one user to another user"
+            >
+              <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+              <span>Share Records</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={fetchRecords}
+              disabled={loading}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30 font-semibold transition-colors disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>{loading ? 'Loading...' : 'Reload All Records'}</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -693,6 +713,15 @@ export default function RecordsPage() {
         onOpenPrintModal={handleOpenPrint}
         onSendToPrint={handleSendToPrint}
         onUpdateIdNumber={handleUpdateIdNumber}
+        onShareSelected={
+          isSuperAdmin
+            ? (ids) => {
+                const picked = visibleRecords.filter((r) => ids.includes(r.id));
+                setSharePreselectedRecords(picked);
+                setIsShareOpen(true);
+              }
+            : undefined
+        }
         showOrganization={isSuperAdmin}
       />
 
@@ -806,6 +835,27 @@ export default function RecordsPage() {
           />
         );
       })()}
+
+      {/* Super Admin Share / Transfer Records Modal */}
+      {isSuperAdmin && (
+        <ShareRecordsModal
+          isOpen={isShareOpen}
+          onClose={() => setIsShareOpen(false)}
+          allUsers={allUsers}
+          allOrganizations={companyOptions}
+          allRecords={records}
+          initialSourceOrgId={selectedCompanyId !== 'all' ? selectedCompanyId : ''}
+          preselectedRecords={sharePreselectedRecords}
+          onShareComplete={async ({ count, mode, sourceLabel, targetLabel }) => {
+            setSelectedIds([]);
+            await fetchRecords();
+            if (refreshAdminDirectory) refreshAdminDirectory();
+            showToast(
+              `${mode === 'move' ? 'Transferred' : 'Shared'} ${count} record(s) from ${sourceLabel} to ${targetLabel}!`
+            );
+          }}
+        />
+      )}
 
       {/* Add Single Record Modal */}
       {isAddOpen && (

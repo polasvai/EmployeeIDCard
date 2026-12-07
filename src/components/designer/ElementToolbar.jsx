@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Type,
   UserCheck,
@@ -12,6 +12,50 @@ import {
 
 export default function ElementToolbar({ onAddElement, orientation }) {
   const isLandscape = orientation !== 'portrait';
+  const [dynamicOpen, setDynamicOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ top: 120, left: 16 });
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!dynamicOpen) return;
+
+    const updatePosition = () => {
+      if (btnRef.current) {
+        const rect = btnRef.current.getBoundingClientRect();
+        const maxLeft = Math.max(8, window.innerWidth - 260);
+        setMenuPos({
+          top: rect.bottom + 6,
+          left: Math.min(Math.max(8, rect.left), maxLeft),
+        });
+      }
+    };
+
+    updatePosition();
+
+    const handleClickOutside = (e) => {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(e.target) &&
+        btnRef.current &&
+        !btnRef.current.contains(e.target)
+      ) {
+        setDynamicOpen(false);
+      }
+    };
+
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [dynamicOpen]);
 
   const handleAddText = () => {
     onAddElement({
@@ -33,6 +77,7 @@ export default function ElementToolbar({ onAddElement, orientation }) {
   };
 
   const handleAddDynamic = (fieldKey, label, prefix = '', fontFamily = 'Inter') => {
+    setDynamicOpen(false);
     onAddElement({
       id: `elem-${Date.now()}`,
       type: 'dynamicText',
@@ -164,13 +209,28 @@ export default function ElementToolbar({ onAddElement, orientation }) {
         <span>Static Text</span>
       </button>
 
-      {/* Dynamic Field Dropdown / Buttons */}
-      <div className="relative group">
-        <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 transition-colors">
+      {/* Dynamic Field Dropdown / Fixed Overlay Menu (never clipped by overflow-x-auto or hidden behind canvas) */}
+      <div className="relative shrink-0">
+        <button
+          ref={btnRef}
+          type="button"
+          onClick={() => setDynamicOpen((v) => !v)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-colors ${
+            dynamicOpen
+              ? 'bg-indigo-600 text-white border-indigo-400 shadow-lg shadow-indigo-600/30'
+              : 'bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border-indigo-500/30'
+          }`}
+        >
           <UserCheck className="w-3.5 h-3.5" />
           <span>Dynamic Field &#9662;</span>
         </button>
-        <div className="absolute left-0 top-full mt-1 w-60 max-h-96 overflow-y-auto bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 hidden group-hover:block divide-y divide-slate-700/60">
+
+        {dynamicOpen && (
+          <div
+            ref={menuRef}
+            style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
+            className="fixed w-64 max-h-[70vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-xl shadow-2xl py-2 z-[9999] divide-y divide-slate-700/60 text-xs"
+          >
           <div className="py-1">
             <span className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
               Identity & Bangla Bio
@@ -321,6 +381,7 @@ export default function ElementToolbar({ onAddElement, orientation }) {
             </button>
           </div>
         </div>
+        )}
       </div>
 
       <button

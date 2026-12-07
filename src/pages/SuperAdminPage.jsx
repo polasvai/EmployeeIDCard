@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import PrintPreviewModal from '../components/print/PrintPreviewModal';
+import ShareRecordsModal from '../components/records/ShareRecordsModal';
 import { DEFAULT_TEMPLATES } from '../constants/printSpecs';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import {
@@ -42,6 +43,7 @@ import {
   Calendar,
   Palette,
   Star,
+  Share2,
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
@@ -88,10 +90,19 @@ export default function SuperAdminPage() {
   const [toastMessage, setToastMessage] = useState(null);
   const [selectedOrgModal, setSelectedOrgModal] = useState(null);
 
-  // Print Modal State
+  // Print & Share Modal State
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printTargetCards, setPrintTargetCards] = useState([]);
   const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
+  const [shareSourceOrgId, setShareSourceOrgId] = useState('');
+  const [sharePreselectedRecords, setSharePreselectedRecords] = useState([]);
+
+  const openShareModal = ({ sourceOrgId = '', preselected = [] } = {}) => {
+    setShareSourceOrgId(sourceOrgId);
+    setSharePreselectedRecords(preselected);
+    setIsShareModalOpen(true);
+  };
 
   const [syncing, setSyncing] = useState(false);
 
@@ -319,6 +330,16 @@ export default function SuperAdminPage() {
 
         {/* Global Action */}
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => openShareModal()}
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-200 border border-indigo-500/40 text-xs font-semibold transition-all whitespace-nowrap"
+            title="Share or transfer records between registered users"
+          >
+            <Share2 className="w-3.5 h-3.5 text-indigo-400" />
+            <span>Share Records</span>
+          </button>
+
           <button
             type="button"
             onClick={handleRefreshAll}
@@ -597,6 +618,20 @@ export default function SuperAdminPage() {
                   <option value="delivered">Delivered</option>
                   <option value="pending">Draft / Pending</option>
                 </select>
+
+                {/* Share Selected Cards */}
+                <button
+                  onClick={() => {
+                    const selectedCards = records.filter((r) =>
+                      selectedIds.includes(r.id)
+                    );
+                    openShareModal({ preselected: selectedCards });
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/40 font-medium"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share ({selectedIds.length})</span>
+                </button>
 
                 {/* Super Admin PDF Imposition Button */}
                 <button
@@ -1248,6 +1283,17 @@ export default function SuperAdminPage() {
                         {/* Action */}
                         <td className="p-3.5 text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() =>
+                                openShareModal({ sourceOrgId: user.orgId || user.uid })
+                              }
+                              title={`Share ${userCards.length} records from ${user.email} to another user`}
+                              className="px-2.5 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition-colors flex items-center gap-1"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                              <span>Share ({userCards.length})</span>
+                            </button>
+
                             {userOrg && (
                               <button
                                 onClick={() => setSelectedOrgModal(userOrg)}
@@ -1264,7 +1310,7 @@ export default function SuperAdminPage() {
                               }}
                               className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold transition-colors"
                             >
-                              Filter Queue
+                              Queue
                             </button>
                           </div>
                         </td>
@@ -1546,6 +1592,24 @@ export default function SuperAdminPage() {
           />
         );
       })()}
+
+      {/* Share / Transfer Records Between Users Modal */}
+      <ShareRecordsModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        allUsers={allUsers}
+        allOrganizations={allOrganizations}
+        allRecords={records}
+        initialSourceOrgId={shareSourceOrgId}
+        preselectedRecords={sharePreselectedRecords}
+        onShareComplete={async ({ count, mode, sourceLabel, targetLabel }) => {
+          setSelectedIds([]);
+          await handleRefreshAll();
+          showToast(
+            `${mode === 'move' ? 'Transferred' : 'Shared'} ${count} record(s) from ${sourceLabel} to ${targetLabel}!`
+          );
+        }}
+      />
     </div>
   );
 }

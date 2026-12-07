@@ -19,6 +19,7 @@ import {
   ArrowDown,
   Check,
   X,
+  Share2,
 } from 'lucide-react';
 
 export default function RecordTable({
@@ -34,6 +35,7 @@ export default function RecordTable({
   onViewRecord,
   onSendToPrint,
   onUpdateIdNumber,
+  onShareSelected,
   showOrganization = false,
 }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -282,6 +284,16 @@ export default function RecordTable({
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span>Send to Print ({selectedIds.length})</span>
+                </button>
+              )}
+
+              {onShareSelected && (
+                <button
+                  onClick={() => onShareSelected(selectedIds)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-600/20 text-purple-200 hover:bg-purple-600/30 border border-purple-500/30 transition-colors"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share ({selectedIds.length})</span>
                 </button>
               )}
 
