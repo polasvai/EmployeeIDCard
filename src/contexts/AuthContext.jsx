@@ -83,12 +83,174 @@ const INITIAL_MOCK_ORGS = [
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [organization, setOrganization] = useState(null);
-  const [allOrganizations, setAllOrganizations] = useState(INITIAL_MOCK_ORGS);
+  const [allOrganizations, setAllOrganizations] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // First-time Startup Seeding
+  // Convert Firestore Timestamp / ISO string / Date to ISO string or timestamp for sorting/display
+  const normalizeDateValue = (val) => {
+    if (!val) return null;
+    if (typeof val === 'string') return val;
+    if (typeof val?.toDate === 'function') return val.toDate().toISOString();
+    if (typeof val?.seconds === 'number') return new Date(val.seconds * 1000).toISOString();
+    if (val instanceof Date) return val.toISOString();
+    return null;
+  };
+
+  // Fetch ALL registered Organizations & Users from Firestore for Super Admin
+  const refreshAdminDirectory = async () => {
+    if (!isFirebaseConfigured || !db) return;
+
+    setDirectoryLoading(true);
+    try {
+      // 1. Fetch all organizations from Firestore
+      const orgsSnap = await getDocs(collection(db, 'organizations'));
+      const ownerProfilesFromOrgs = [];
+
+      const orgsList = await Promise.all(
+        orgsSnap.docs.map(async (orgDoc) => {
+          const baseData = orgDoc.data() || {};
+          let companyData = {};
+          let ownerProfileData = null;
+
+          try {
+            const [companySnap, ownerSnap] = await Promise.all([
+              getDoc(doc(db, 'organizations', orgDoc.id, 'settings', 'companyInfo')).catch(() => null),
+              getDoc(doc(db, 'organizations', orgDoc.id, 'settings', 'ownerProfile')).catch(() => null),
+            ]);
+            if (companySnap && companySnap.exists()) {
+              companyData = companySnap.data() || {};
+            }
+            if (ownerSnap && ownerSnap.exists()) {
+              ownerProfileData = ownerSnap.data() || null;
+            }
+          } catch (subErr) {
+            console.warn(`Subcollection read notice for org ${orgDoc.id}:`, subErr);
+          }
+
+          const mergedOrg = {
+            ...companyData,
+            ...baseData,
+            id: orgDoc.id,
+            name: baseData.name || companyData.name || 'Unnamed Organization',
+            ownerUid: baseData.ownerUid || ownerProfileData?.uid || orgDoc.id,
+            ownerEmail: baseData.ownerEmail || ownerProfileData?.email || companyData.email || '',
+            ownerName: baseData.ownerName || ownerProfileData?.displayName || '',
+            createdAt: normalizeDateValue(baseData.createdAt) || normalizeDateValue(companyData.createdAt),
+            updatedAt: normalizeDateValue(baseData.updatedAt) || normalizeDateValue(companyData.updatedAt),
+            lastLoginAt: normalizeDateValue(baseData.lastLoginAt) || normalizeDateValue(ownerProfileData?.lastLoginAt),
+          };
+
+          if (ownerProfileData) {
+            ownerProfilesFromOrgs.push({
+              ...ownerProfileData,
+              uid: ownerProfileData.uid || mergedOrg.ownerUid || orgDoc.id,
+              orgId: orgDoc.id,
+              orgName: mergedOrg.name,
+              createdAt: normalizeDateValue(ownerProfileData.createdAt) || mergedOrg.createdAt,
+              lastLoginAt: normalizeDateValue(ownerProfileData.lastLoginAt) || mergedOrg.lastLoginAt,
+            });
+          }
+
+          return mergedOrg;
+        })
+      );
+
+      // Sort organizations newest first
+      orgsList.sort((a, b) => {
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return tb - ta;
+      });
+
+      setAllOrganizations(orgsList);
+
+      // 2. Fetch all registered users from /users collection (best effort, merged with org owners)
+      const userMap = new Map();
+
+      const upsertUser = (u) => {
+        if (!u) return;
+        const key = (u.uid || u.email || '').toLowerCase();
+        if (!key) return;
+        const existing = userMap.get(key) || {};
+        userMap.set(key, {
+          ...existing,
+          ...u,
+          createdAt: normalizeDateValue(u.createdAt) || existing.createdAt || null,
+          lastLoginAt: normalizeDateValue(u.lastLoginAt) || existing.lastLoginAt || null,
+        });
+      };
+
+      try {
+        const usersSnap = await getDocs(collection(db, 'users'));
+        usersSnap.docs.forEach((uDoc) => {
+          const data = uDoc.data() || {};
+          upsertUser({
+            ...data,
+            uid: data.uid || uDoc.id,
+            source: 'users_collection',
+          });
+        });
+      } catch (usersErr) {
+        console.warn('Firestore /users collection read skipped/denied (falling back to org owner records):', usersErr.message);
+      }
+
+      // Merge ownerProfile docs stored inside organizations/{orgId}/settings/ownerProfile
+      ownerProfilesFromOrgs.forEach((op) => upsertUser(op));
+
+      // Also derive user entries from organizations docs for accounts created before ownerProfile tracking
+      orgsList.forEach((org) => {
+        const candidateUid = org.ownerUid || org.id;
+        const candidateEmail = org.ownerEmail || org.email || '';
+        const existingByUid = candidateUid ? userMap.get(candidateUid.toLowerCase()) : null;
+        const existingByEmail = candidateEmail
+          ? Array.from(userMap.values()).find(
+              (u) => u.email && u.email.toLowerCase() === candidateEmail.toLowerCase()
+            )
+          : null;
+
+        if (!existingByUid && !existingByEmail) {
+          const isSuper = candidateEmail?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+          upsertUser({
+            uid: candidateUid,
+            email: candidateEmail || `${candidateUid}@registered.user`,
+            displayName: org.ownerName || org.name || 'Organization User',
+            role: isSuper ? 'superadmin' : 'user',
+            orgId: org.id,
+            orgName: org.name,
+            photoURL: org.ownerPhotoUrl || null,
+            createdAt: org.createdAt,
+            lastLoginAt: org.lastLoginAt,
+            source: 'organization_record',
+          });
+        } else {
+          const target = existingByUid || existingByEmail;
+          if (!target.orgName && org.name) target.orgName = org.name;
+          if (!target.orgId && org.id) target.orgId = org.id;
+        }
+      });
+
+      const mergedUsers = Array.from(userMap.values()).sort((a, b) => {
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return tb - ta;
+      });
+
+      setAllUsers(mergedUsers);
+    } catch (err) {
+      console.error('Failed to load admin directory from Firestore:', err);
+    } finally {
+      setDirectoryLoading(false);
+    }
+  };
+
+  // First-time Startup Seeding (Offline / Demo mode ONLY when Firebase is not configured)
   useEffect(() => {
+    if (isFirebaseConfigured && db) {
+      return;
+    }
+
     // 1. Seed Super Admin & Default Demo Users in registry if first time
     const rawRegistry = localStorage.getItem(LOCAL_STORAGE_KEY_USERS_REGISTRY);
     let registry = [];
@@ -161,13 +323,71 @@ export function AuthProvider({ children }) {
         setAllOrganizations(INITIAL_MOCK_ORGS);
       }
     } else {
+      setAllOrganizations(INITIAL_MOCK_ORGS);
       localStorage.setItem(LOCAL_STORAGE_KEY_ALL_ORGS, JSON.stringify(INITIAL_MOCK_ORGS));
     }
   }, []);
 
+  // Sync user profile to /users/{uid} and /organizations/{uid}/settings/ownerProfile
+  const syncUserProfileInFirestore = async (user, orgData, provider = 'password') => {
+    if (!isFirebaseConfigured || !db || !user?.uid || user.uid === 'superadmin-master') return;
+
+    const isSuper =
+      user.role === 'superadmin' || user.email?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+
+    const safePhotoUrl =
+      typeof user.photoURL === 'string' && /^https?:\/\//i.test(user.photoURL)
+        ? user.photoURL
+        : null;
+
+    const profilePayload = {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: (user.displayName || user.email?.split('@')[0] || 'User').slice(0, 120),
+      photoURL: safePhotoUrl,
+      role: isSuper ? 'superadmin' : 'user',
+      orgId: orgData?.id || user.uid,
+      orgName: (orgData?.name || '').slice(0, 200),
+      provider: (provider || user.providerData?.[0]?.providerId || 'password').slice(0, 64),
+      isActive: true,
+      lastLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // 1. Write inside organizations/{uid}/settings/ownerProfile (already covered by org rules)
+    if (!isSuper) {
+      try {
+        await setDoc(doc(db, 'organizations', user.uid, 'settings', 'ownerProfile'), profilePayload, {
+          merge: true,
+        });
+      } catch (e) {
+        console.warn('OwnerProfile sync notice:', e.message);
+      }
+    }
+
+    // 2. Write to top-level /users/{uid} collection
+    try {
+      const userRef = doc(db, 'users', user.uid);
+      const existingSnap = await getDoc(userRef);
+      if (existingSnap.exists()) {
+        await setDoc(userRef, profilePayload, { merge: true });
+      } else {
+        await setDoc(userRef, {
+          ...profilePayload,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      console.warn('/users collection sync notice:', e.message);
+    }
+  };
+
   // Ensure organization profile & starter templates are loaded
-  const ensureOrganizationInitialized = async (user) => {
-    if (user.role === 'superadmin' || user.email?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase()) {
+  const ensureOrganizationInitialized = async (user, options = {}) => {
+    const isSuper =
+      user.role === 'superadmin' || user.email?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
+
+    if (isSuper) {
       const adminOrg = {
         id: 'superadmin-hq',
         name: 'Super Admin Production HQ',
@@ -176,6 +396,8 @@ export function AuthProvider({ children }) {
         designerEnabled: true,
       };
       setOrganization(adminOrg);
+      await syncUserProfileInFirestore(user, adminOrg, options.authProvider);
+      await refreshAdminDirectory();
       return adminOrg;
     }
 
@@ -190,7 +412,9 @@ export function AuthProvider({ children }) {
       }
       const defaultOrg = {
         id: user.uid,
-        name: user.displayName ? `${user.displayName}'s Organization` : 'My Organization',
+        name:
+          options.explicitOrgName ||
+          (user.displayName ? `${user.displayName}'s Organization` : 'My Organization'),
         ownerUid: user.uid,
         ownerEmail: user.email || '',
         designerEnabled: true,
@@ -206,17 +430,34 @@ export function AuthProvider({ children }) {
       const orgSnap = await getDoc(orgRef);
 
       if (orgSnap.exists()) {
-        const orgData = { id: orgSnap.id, ...orgSnap.data() };
+        const existingData = orgSnap.data() || {};
+        // Keep owner metadata fresh on login
+        const ownerPatch = {
+          ownerUid: user.uid,
+          ownerEmail: user.email || existingData.ownerEmail || '',
+          ownerName: user.displayName || existingData.ownerName || '',
+          ownerPhotoUrl: user.photoURL || existingData.ownerPhotoUrl || null,
+          lastLoginAt: serverTimestamp(),
+        };
+        await setDoc(orgRef, ownerPatch, { merge: true }).catch(() => {});
+
+        const orgData = { id: orgSnap.id, ...existingData, ...ownerPatch };
         setOrganization(orgData);
+        await syncUserProfileInFirestore(user, orgData, options.authProvider);
         return orgData;
       } else {
         const initialOrg = {
-          name: user.displayName ? `${user.displayName}'s Organization` : 'My Organization',
+          name:
+            options.explicitOrgName ||
+            (user.displayName ? `${user.displayName}'s Organization` : 'My Organization'),
           ownerUid: user.uid,
           ownerEmail: user.email || '',
+          ownerName: user.displayName || user.email?.split('@')[0] || '',
+          ownerPhotoUrl: user.photoURL || null,
           designerEnabled: true,
           logoUrl: null,
           createdAt: serverTimestamp(),
+          lastLoginAt: serverTimestamp(),
         };
         await setDoc(orgRef, initialOrg);
 
@@ -231,14 +472,16 @@ export function AuthProvider({ children }) {
 
         const orgData = { id: user.uid, ...initialOrg };
         setOrganization(orgData);
+        await syncUserProfileInFirestore(user, orgData, options.authProvider);
         return orgData;
       }
     } catch (err) {
       console.warn('Organization init error, using local fallback:', err);
       const fallbackOrg = {
         id: user.uid,
-        name: 'My Organization',
+        name: options.explicitOrgName || 'My Organization',
         ownerUid: user.uid,
+        ownerEmail: user.email || '',
         designerEnabled: true,
       };
       setOrganization(fallbackOrg);
@@ -293,10 +536,12 @@ export function AuthProvider({ children }) {
         throw new Error('Incorrect password for Super Administrator.');
       }
 
+      let firebaseUid = 'superadmin-master';
       // If Firebase is configured, ensure account exists in Firebase Auth
       if (isFirebaseConfigured && auth) {
         try {
-          await signInWithEmailAndPassword(auth, SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD);
+          const cred = await signInWithEmailAndPassword(auth, SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD);
+          firebaseUid = cred.user.uid;
         } catch (firebaseErr) {
           if (
             firebaseErr.code === 'auth/user-not-found' ||
@@ -309,6 +554,7 @@ export function AuthProvider({ children }) {
                 SUPERADMIN_PASSWORD
               );
               await updateProfile(cred.user, { displayName: 'Polas (Super Admin)' });
+              firebaseUid = cred.user.uid;
             } catch (createErr) {
               console.warn('Firebase Super Admin auto-provision notice:', createErr.message);
             }
@@ -317,7 +563,7 @@ export function AuthProvider({ children }) {
       }
 
       const superUser = {
-        uid: 'superadmin-master',
+        uid: firebaseUid,
         email: SUPERADMIN_EMAIL,
         displayName: 'Polas (Super Admin)',
         role: 'superadmin',
@@ -325,7 +571,7 @@ export function AuthProvider({ children }) {
 
       localStorage.setItem(LOCAL_STORAGE_KEY_USER, JSON.stringify(superUser));
       setCurrentUser(superUser);
-      await ensureOrganizationInitialized(superUser);
+      await ensureOrganizationInitialized(superUser, { authProvider: 'password' });
       return superUser;
     }
 
@@ -339,7 +585,7 @@ export function AuthProvider({ children }) {
         role: 'user',
       };
       setCurrentUser(userWithRole);
-      await ensureOrganizationInitialized(userWithRole);
+      await ensureOrganizationInitialized(userWithRole, { authProvider: 'password' });
       return userWithRole;
     } else {
       // Local Registry Lookup
@@ -400,7 +646,10 @@ export function AuthProvider({ children }) {
         role: 'user',
       };
       setCurrentUser(userObj);
-      await ensureOrganizationInitialized(userObj);
+      await ensureOrganizationInitialized(userObj, {
+        explicitOrgName: orgName || undefined,
+        authProvider: 'password',
+      });
       return userObj;
     } else {
       // Local Registry Registration
@@ -445,7 +694,7 @@ export function AuthProvider({ children }) {
 
       localStorage.setItem(LOCAL_STORAGE_KEY_USER, JSON.stringify(newUser));
       setCurrentUser(newUser);
-      await ensureOrganizationInitialized(newUser);
+      await ensureOrganizationInitialized(newUser, { explicitOrgName: orgName || undefined });
       return newUser;
     }
   };
@@ -465,7 +714,7 @@ export function AuthProvider({ children }) {
         role: isSuper ? 'superadmin' : 'user',
       };
       setCurrentUser(userObj);
-      await ensureOrganizationInitialized(userObj);
+      await ensureOrganizationInitialized(userObj, { authProvider: 'google' });
       return userObj;
     } else {
       throw new Error('Google Sign-In requires active Firebase credentials configured in .env.');
@@ -553,6 +802,8 @@ export function AuthProvider({ children }) {
     organization,
     allOrganizations,
     allUsers,
+    directoryLoading,
+    refreshAdminDirectory,
     isSuperAdmin,
     isFirebaseConfigured,
     loading,

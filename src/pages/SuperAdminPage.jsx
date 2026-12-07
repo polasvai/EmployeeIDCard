@@ -38,14 +38,40 @@ import {
   MapPin,
   BadgeCheck,
   PenTool,
+  RefreshCw,
+  Calendar,
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
 
-const MOCK_GLOBAL_RECORDS = [];
+function formatSafeDate(val, fallback = 'Active') {
+  if (!val) return fallback;
+  let d = null;
+  if (typeof val === 'string' || typeof val === 'number') {
+    d = new Date(val);
+  } else if (typeof val?.toDate === 'function') {
+    d = val.toDate();
+  } else if (typeof val?.seconds === 'number') {
+    d = new Date(val.seconds * 1000);
+  }
+  if (!d || Number.isNaN(d.getTime())) return fallback;
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
 
 export default function SuperAdminPage() {
-  const { currentUser, isSuperAdmin, allOrganizations, allUsers, toggleDesignerForOrg } = useAuth();
+  const {
+    currentUser,
+    isSuperAdmin,
+    allOrganizations,
+    allUsers,
+    directoryLoading,
+    refreshAdminDirectory,
+    toggleDesignerForOrg,
+  } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'queue'; // 'queue' | 'organizations' | 'users'
   const setActiveTab = (tab) => setSearchParams({ tab });
@@ -64,15 +90,17 @@ export default function SuperAdminPage() {
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printTargetCards, setPrintTargetCards] = useState([]);
 
-  // Load records
-  useEffect(() => {
-    async function loadAllRecords() {
-      if (isFirebaseConfigured && db) {
-        try {
-          const orgsCol = collection(db, 'organizations');
-          const orgsSnap = await getDocs(orgsCol);
-          let allRecs = [];
-          for (const orgDoc of orgsSnap.docs) {
+  const [syncing, setSyncing] = useState(false);
+
+  // Load records from all organizations in Firestore
+  const loadAllRecords = async () => {
+    if (isFirebaseConfigured && db) {
+      try {
+        const orgsCol = collection(db, 'organizations');
+        const orgsSnap = await getDocs(orgsCol);
+        let allRecs = [];
+        await Promise.all(
+          orgsSnap.docs.map(async (orgDoc) => {
             const orgData = orgDoc.data();
             const recsCol = collection(db, 'organizations', orgDoc.id, 'records');
             const recsSnap = await getDocs(recsCol);
@@ -84,30 +112,48 @@ export default function SuperAdminPage() {
                 ...d.data(),
               });
             });
-          }
-          setRecords(allRecs);
-          localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(allRecs));
-          return;
-        } catch (e) {
-          console.warn('Firestore loadAllRecords error:', e);
-        }
-      }
-
-      // Local storage fallback
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY_RECORDS);
-      if (saved) {
-        try {
-          setRecords(JSON.parse(saved));
-        } catch (e) {
-          setRecords([]);
-        }
-      } else {
-        setRecords([]);
+          })
+        );
+        setRecords(allRecs);
+        localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(allRecs));
+        return;
+      } catch (e) {
+        console.warn('Firestore loadAllRecords error:', e);
       }
     }
 
+    // Local storage fallback
+    const saved = localStorage.getItem(LOCAL_STORAGE_KEY_RECORDS);
+    if (saved) {
+      try {
+        setRecords(JSON.parse(saved));
+      } catch (e) {
+        setRecords([]);
+      }
+    } else {
+      setRecords([]);
+    }
+  };
+
+  useEffect(() => {
     loadAllRecords();
-  }, [currentUser]);
+    if (isSuperAdmin && refreshAdminDirectory) {
+      refreshAdminDirectory();
+    }
+  }, [currentUser, isSuperAdmin]);
+
+  const handleRefreshAll = async () => {
+    setSyncing(true);
+    try {
+      await Promise.all([
+        loadAllRecords(),
+        refreshAdminDirectory ? refreshAdminDirectory() : Promise.resolve(),
+      ]);
+      showToast('Synced live users, organizations, and card records from Firestore.');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -130,7 +176,9 @@ export default function SuperAdminPage() {
       try {
         const batch = writeBatch(db);
         recordIds.forEach((id) => {
-          const docRef = doc(db, 'organizations', currentUser.uid, 'records', id);
+          const rec = records.find((r) => r.id === id);
+          const targetOrgId = rec?.orgId || currentUser.uid;
+          const docRef = doc(db, 'organizations', targetOrgId, 'records', id);
           batch.update(docRef, { printStatus: newStatus });
         });
         await batch.commit();
@@ -202,8 +250,12 @@ export default function SuperAdminPage() {
     return (
       org.name?.toLowerCase().includes(term) ||
       org.nameBangla?.includes(orgSearchTerm) ||
+      org.shortCode?.toLowerCase().includes(term) ||
       org.ownerEmail?.toLowerCase().includes(term) ||
-      org.address?.toLowerCase().includes(term)
+      org.email?.toLowerCase().includes(term) ||
+      org.phone?.toLowerCase().includes(term) ||
+      org.address?.toLowerCase().includes(term) ||
+      org.id?.toLowerCase().includes(term)
     );
   });
 
@@ -214,6 +266,8 @@ export default function SuperAdminPage() {
       user.email?.toLowerCase().includes(term) ||
       user.displayName?.toLowerCase().includes(term) ||
       user.orgName?.toLowerCase().includes(term) ||
+      user.orgId?.toLowerCase().includes(term) ||
+      user.uid?.toLowerCase().includes(term) ||
       user.role?.toLowerCase().includes(term)
     );
   });
@@ -254,10 +308,21 @@ export default function SuperAdminPage() {
         </div>
 
         {/* Global Action */}
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            disabled={syncing || directoryLoading}
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold transition-all whitespace-nowrap disabled:opacity-60"
+            title="Sync Users, Organizations & Print Jobs from Cloud"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${(syncing || directoryLoading) ? 'animate-spin' : ''}`} />
+            <span>{syncing || directoryLoading ? 'Syncing...' : 'Sync Data'}</span>
+          </button>
+
           <button
             onClick={() => handleOpenPrintModal(records)}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-lg shadow-purple-600/30 transition-all whitespace-nowrap"
+            className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold shadow-lg shadow-purple-600/30 transition-all whitespace-nowrap"
           >
             <Download className="w-4 h-4 shrink-0" />
             <span>Master PDF Imposition ({records.length})</span>
@@ -808,7 +873,17 @@ export default function SuperAdminPage() {
                         {/* Admin & Contact */}
                         <td className="p-3.5 text-slate-300">
                           <div className="space-y-0.5">
-                            <p className="font-mono text-xs text-slate-200">{org.ownerEmail || '—'}</p>
+                            {org.ownerName && (
+                              <p className="text-xs font-semibold text-slate-100">{org.ownerName}</p>
+                            )}
+                            <p className="font-mono text-xs text-slate-200">
+                              {org.ownerEmail || org.email || '—'}
+                            </p>
+                            {org.email && org.ownerEmail && org.email !== org.ownerEmail && (
+                              <p className="text-[10px] text-indigo-300 font-mono">
+                                Office: {org.email}
+                              </p>
+                            )}
                             {org.address && (
                               <p className="text-[11px] text-slate-400 flex items-center gap-1">
                                 <MapPin className="w-3 h-3 text-slate-500 shrink-0" />
@@ -818,6 +893,11 @@ export default function SuperAdminPage() {
                             {org.phone && (
                               <p className="text-[10px] text-slate-400 font-mono">
                                 Tel: {org.phone}
+                              </p>
+                            )}
+                            {org.website && (
+                              <p className="text-[10px] text-sky-400 truncate max-w-[200px]">
+                                {org.website}
                               </p>
                             )}
                           </div>
@@ -1013,20 +1093,36 @@ export default function SuperAdminPage() {
                         {/* User Profile */}
                         <td className="p-3.5">
                           <div className="flex items-center gap-3">
-                            <div
-                              className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 border shadow ${
-                                isSuper
-                                  ? 'bg-purple-600/20 text-purple-300 border-purple-500/40'
-                                  : 'bg-indigo-600/20 text-indigo-300 border-indigo-500/30'
-                              }`}
-                            >
-                              {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
-                            </div>
+                            {user.photoURL ? (
+                              <img
+                                src={user.photoURL}
+                                alt={user.displayName || user.email}
+                                className="w-10 h-10 rounded-full object-cover border border-slate-700 shrink-0 shadow"
+                              />
+                            ) : (
+                              <div
+                                className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 border shadow ${
+                                  isSuper
+                                    ? 'bg-purple-600/20 text-purple-300 border-purple-500/40'
+                                    : 'bg-indigo-600/20 text-indigo-300 border-indigo-500/30'
+                                }`}
+                              >
+                                {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
+                              </div>
+                            )}
                             <div>
                               <p className="font-bold text-white text-sm">
-                                {user.displayName || user.email.split('@')[0]}
+                                {user.displayName || user.email?.split('@')[0] || 'Registered User'}
                               </p>
                               <p className="text-xs text-slate-400 font-mono">{user.email}</p>
+                              <p className="text-[10px] text-slate-500 font-mono">
+                                UID: {user.uid}
+                                {(user.provider || user.authProvider) && (
+                                  <span className="ml-2 px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                                    {user.provider || user.authProvider}
+                                  </span>
+                                )}
+                              </p>
                             </div>
                           </div>
                         </td>
@@ -1089,26 +1185,38 @@ export default function SuperAdminPage() {
 
                         {/* Joined Date */}
                         <td className="p-3.5 text-slate-400 font-mono text-[11px]">
-                          {user.createdAt
-                            ? new Date(user.createdAt).toLocaleDateString('en-GB', {
-                                day: 'numeric',
-                                month: 'short',
-                                year: 'numeric',
-                              })
-                            : 'Active'}
+                          <div>
+                            <p className="text-slate-300">{formatSafeDate(user.createdAt, 'Active')}</p>
+                            {user.lastLoginAt && (
+                              <p className="text-[10px] text-slate-500">
+                                Last: {formatSafeDate(user.lastLoginAt, '')}
+                              </p>
+                            )}
+                          </div>
                         </td>
 
                         {/* Action */}
                         <td className="p-3.5 text-right">
-                          <button
-                            onClick={() => {
-                              if (user.orgId) setOrgFilter(user.orgId);
-                              setActiveTab('queue');
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold transition-colors"
-                          >
-                            Filter Queue
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            {userOrg && (
+                              <button
+                                onClick={() => setSelectedOrgModal(userOrg)}
+                                title="View Organization Info"
+                                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-400 hover:text-indigo-300 border border-slate-700 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => {
+                                if (user.orgId || user.uid) setOrgFilter(user.orgId || user.uid);
+                                setActiveTab('queue');
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-semibold transition-colors"
+                            >
+                              Filter Queue
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1121,112 +1229,205 @@ export default function SuperAdminPage() {
       )}
 
       {/* ORGANIZATION DETAILS INSPECTION MODAL */}
-      {selectedOrgModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl max-w-2xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative">
-            <div className="flex justify-between items-start border-b border-slate-800 pb-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-14 h-14 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center p-2 shrink-0">
-                  {selectedOrgModal.logoUrl ? (
-                    <img
-                      src={selectedOrgModal.logoUrl}
-                      alt={selectedOrgModal.name}
-                      className="max-w-full max-h-full object-contain"
-                    />
-                  ) : (
-                    <Building2 className="w-7 h-7 text-indigo-400" />
+      {selectedOrgModal && (() => {
+        const modalOrgCards = records.filter((r) => r.orgId === selectedOrgModal.id);
+        const mPending = modalOrgCards.filter((r) => !r.printStatus || r.printStatus === 'pending').length;
+        const mSent = modalOrgCards.filter((r) => r.printStatus === 'sent_to_print').length;
+        const mPrinting = modalOrgCards.filter((r) => r.printStatus === 'printing').length;
+        const mPrinted = modalOrgCards.filter((r) => r.printStatus === 'printed').length;
+        const mDelivered = modalOrgCards.filter((r) => r.printStatus === 'delivered').length;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in"
+            onClick={() => setSelectedOrgModal(null)}
+          >
+            <div
+              className="bg-slate-900 border border-slate-800 rounded-3xl max-w-3xl w-full p-5 sm:p-8 space-y-5 shadow-2xl relative max-h-[92vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-start border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-16 h-16 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center p-2 shrink-0">
+                    {selectedOrgModal.logoUrl ? (
+                      <img
+                        src={selectedOrgModal.logoUrl}
+                        alt={selectedOrgModal.name}
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    ) : (
+                      <Building2 className="w-8 h-8 text-indigo-400" />
+                    )}
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-xl font-bold text-white">{selectedOrgModal.name}</h3>
+                      {selectedOrgModal.shortCode && (
+                        <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-mono text-[11px] font-bold">
+                          {selectedOrgModal.shortCode}
+                        </span>
+                      )}
+                    </div>
+                    {selectedOrgModal.nameBangla && (
+                      <p
+                        className="text-base text-slate-300 font-medium font-serif"
+                        style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
+                      >
+                        {selectedOrgModal.nameBangla}
+                      </p>
+                    )}
+                    {selectedOrgModal.tagline && (
+                      <p className="text-xs text-slate-400">{selectedOrgModal.tagline}</p>
+                    )}
+                    {selectedOrgModal.taglineBangla && (
+                      <p
+                        className="text-xs text-slate-400"
+                        style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
+                      >
+                        {selectedOrgModal.taglineBangla}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 font-mono mt-1">
+                      Org ID: {selectedOrgModal.id}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => setSelectedOrgModal(null)}
+                  className="text-slate-400 hover:text-white p-1 text-2xl font-light"
+                >
+                  &times;
+                </button>
+              </div>
+
+              {/* Card Production Summary */}
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-slate-400 uppercase">Total</p>
+                  <p className="text-lg font-extrabold text-white font-mono">{modalOrgCards.length}</p>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-slate-400 uppercase">Pending</p>
+                  <p className="text-lg font-bold text-slate-300 font-mono">{mPending}</p>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-blue-400 uppercase">Queued</p>
+                  <p className="text-lg font-bold text-blue-300 font-mono">{mSent}</p>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-amber-400 uppercase">Printing</p>
+                  <p className="text-lg font-bold text-amber-300 font-mono">{mPrinting}</p>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-emerald-400 uppercase">Printed</p>
+                  <p className="text-lg font-bold text-emerald-300 font-mono">{mPrinted}</p>
+                </div>
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                  <p className="text-[10px] text-purple-400 uppercase">Delivered</p>
+                  <p className="text-lg font-bold text-purple-300 font-mono">{mDelivered}</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Owner / Admin Name</span>
+                  <p className="text-slate-200 font-medium">{selectedOrgModal.ownerName || '—'}</p>
+                  <p className="text-[10px] text-slate-500 font-mono">UID: {selectedOrgModal.ownerUid || selectedOrgModal.id}</p>
+                </div>
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Owner &amp; Contact Email</span>
+                  <p className="font-mono text-slate-200">{selectedOrgModal.ownerEmail || '—'}</p>
+                  {selectedOrgModal.email && selectedOrgModal.email !== selectedOrgModal.ownerEmail && (
+                    <p className="font-mono text-[11px] text-indigo-300">Office: {selectedOrgModal.email}</p>
                   )}
                 </div>
-                <div>
-                  <h3 className="text-xl font-bold text-white">{selectedOrgModal.name}</h3>
-                  {selectedOrgModal.nameBangla && (
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Hotline / Phone</span>
+                  <p className="font-mono text-slate-200">{selectedOrgModal.phone || '—'}</p>
+                </div>
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Website &amp; Studio Access</span>
+                  <p className="text-sky-400 truncate">{selectedOrgModal.website || '—'}</p>
+                  <p className="text-[11px] text-slate-400">
+                    Designer:{' '}
+                    <span className={selectedOrgModal.designerEnabled !== false ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                      {selectedOrgModal.designerEnabled !== false ? 'Enabled' : 'Disabled'}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Registered Date</span>
+                  <p className="font-mono text-slate-200">{formatSafeDate(selectedOrgModal.createdAt, '—')}</p>
+                </div>
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Last Active / Updated</span>
+                  <p className="font-mono text-slate-200">
+                    {formatSafeDate(selectedOrgModal.lastLoginAt || selectedOrgModal.updatedAt, '—')}
+                  </p>
+                </div>
+
+                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1 sm:col-span-2">
+                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Official Address</span>
+                  <p className="text-slate-200">{selectedOrgModal.address || '—'}</p>
+                  {selectedOrgModal.addressBangla && (
                     <p
-                      className="text-base text-slate-300 font-medium font-serif"
+                      className="text-slate-300 pt-0.5"
                       style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
                     >
-                      {selectedOrgModal.nameBangla}
+                      {selectedOrgModal.addressBangla}
                     </p>
                   )}
-                  <p className="text-[11px] text-slate-500 font-mono">
-                    ID: {selectedOrgModal.id}
-                  </p>
                 </div>
-              </div>
 
-              <button
-                onClick={() => setSelectedOrgModal(null)}
-                className="text-slate-400 hover:text-white p-1 text-2xl font-light"
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
-                <span className="text-[11px] text-slate-500 uppercase font-semibold">Contact Email</span>
-                <p className="font-mono text-slate-200">{selectedOrgModal.ownerEmail || '—'}</p>
-              </div>
-
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1">
-                <span className="text-[11px] text-slate-500 uppercase font-semibold">Hotline / Phone</span>
-                <p className="font-mono text-slate-200">{selectedOrgModal.phone || '—'}</p>
-              </div>
-
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1 sm:col-span-2">
-                <span className="text-[11px] text-slate-500 uppercase font-semibold">Official Address</span>
-                <p className="text-slate-200">{selectedOrgModal.address || '—'}</p>
-                {selectedOrgModal.addressBangla && (
-                  <p
-                    className="text-slate-300 pt-0.5"
-                    style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
-                  >
-                    {selectedOrgModal.addressBangla}
-                  </p>
+                {(selectedOrgModal.signatoryName || selectedOrgModal.signatorySignatureUrl) && (
+                  <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1 sm:col-span-2">
+                    <span className="text-[10px] text-slate-500 uppercase font-semibold">Authorized Signatory</span>
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <p className="font-bold text-white">{selectedOrgModal.signatoryName || '—'}</p>
+                        <p className="text-slate-400">{selectedOrgModal.signatoryTitle || 'Authorized Signatory'}</p>
+                      </div>
+                      {selectedOrgModal.signatorySignatureUrl && (
+                        <img
+                          src={selectedOrgModal.signatorySignatureUrl}
+                          alt="Signature"
+                          className="h-10 object-contain filter invert opacity-90"
+                        />
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
-              {selectedOrgModal.signatoryName && (
-                <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-1 sm:col-span-2">
-                  <span className="text-[11px] text-slate-500 uppercase font-semibold">Authorized Signatory</span>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="font-bold text-white">{selectedOrgModal.signatoryName}</p>
-                      <p className="text-slate-400">{selectedOrgModal.signatoryTitle || 'Signatory'}</p>
-                    </div>
-                    {selectedOrgModal.signatorySignatureUrl && (
-                      <img
-                        src={selectedOrgModal.signatorySignatureUrl}
-                        alt="Signature"
-                        className="h-8 object-contain filter invert opacity-90"
-                      />
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-3 pt-2">
-              <button
-                onClick={() => {
-                  setOrgFilter(selectedOrgModal.id);
-                  setSelectedOrgModal(null);
-                  setActiveTab('queue');
-                }}
-                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs transition-colors flex items-center gap-1.5"
-              >
-                <Printer className="w-4 h-4" />
-                <span>View Print Jobs in Queue</span>
-              </button>
-              <button
-                onClick={() => setSelectedOrgModal(null)}
-                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
-              >
-                Close
-              </button>
+              <div className="flex flex-wrap justify-end gap-3 pt-2">
+                <button
+                  onClick={() => {
+                    setOrgFilter(selectedOrgModal.id);
+                    setSelectedOrgModal(null);
+                    setActiveTab('queue');
+                  }}
+                  className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs transition-colors flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>View Print Jobs in Queue</span>
+                </button>
+                <button
+                  onClick={() => setSelectedOrgModal(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Super Admin PDF Modal */}
       {isPrintModalOpen && (

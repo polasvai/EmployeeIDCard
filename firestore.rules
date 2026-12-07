@@ -1,13 +1,169 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Master Super Admin check
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (optional, immutable once set, must match userId, max 128 chars)
+    //   - email: string (required, valid email format, max 254 chars)
+    //   - displayName: string | null (optional, max 120 chars)
+    //   - photoURL: string | null (optional, empty or http(s) URL, max 2048 chars)
+    //   - role: string (optional, 'user' or 'superadmin'; clients cannot set 'superadmin' unless isSuperAdmin())
+    //   - orgId: string | null (optional, max 128 chars)
+    //   - orgName: string | null (optional, max 200 chars)
+    //   - provider: string | null (optional, max 64 chars)
+    //   - isActive: bool (optional)
+    //   - createdAt: timestamp | string | null (optional, immutable once set)
+    //   - updatedAt: timestamp | string | null (optional)
+    //   - lastLoginAt: timestamp | string | null (optional)
+    //
+    // Collection: organizations
+    // Document ID: {orgId} (Organization / Owner UID)
+    // Subcollections: records, templates, settings
+    //
+    // Collection: public_cards
+    // Document ID: {cardId} (Publicly verifiable ID card record)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Master Super Admin check (preserved)
     function isSuperAdmin() {
       return request.auth != null && (
         request.auth.token.email == 'superadmin@idcard.bd' ||
         request.auth.token.role == 'superadmin'
       );
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 3 &&
+        email.size() <= 254 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalUrl(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string &&
+         data[field].size() <= maxLen &&
+         (data[field] == '' || isValidUrl(data[field])));
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    function isValidOptionalTimestampOrDateStr(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp ||
+        (data[field] is string && data[field].size() <= 64);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data, userId) {
+      return hasOnlyAllowedFields(data, [
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'role',
+          'orgId',
+          'orgName',
+          'provider',
+          'isActive',
+          'createdAt',
+          'updatedAt',
+          'lastLoginAt'
+        ]) &&
+        hasRequiredFields(data, ['email']) &&
+        isValidEmail(data.email) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 && data.uid == userId)) &&
+        isValidOptionalString(data, 'displayName', 0, 120) &&
+        isValidOptionalUrl(data, 'photoURL', 2048) &&
+        (!('role' in data) || (data.role is string && data.role in ['user', 'superadmin'])) &&
+        isValidOptionalString(data, 'orgId', 0, 128) &&
+        isValidOptionalString(data, 'orgName', 0, 200) &&
+        isValidOptionalString(data, 'provider', 0, 64) &&
+        isValidOptionalBool(data, 'isActive') &&
+        isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'updatedAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'lastLoginAt');
+    }
+
+    function isUserImmutableFieldsUnchanged() {
+      return (!('uid' in resource.data) || ('uid' in request.resource.data && request.resource.data.uid == resource.data.uid)) &&
+        (!('createdAt' in resource.data) || ('createdAt' in request.resource.data && request.resource.data.createdAt == resource.data.createdAt));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users collection
+    match /users/{userId} {
+      // Users can read their own profile; Super Admin can read/list all users
+      allow read: if isOwner(userId) || isSuperAdmin();
+
+      // Users can create their own profile (without escalating role to superadmin)
+      allow create: if (isOwner(userId) || isSuperAdmin()) &&
+        isValidUser(request.resource.data, userId) &&
+        (isSuperAdmin() || !('role' in request.resource.data) || request.resource.data.role == 'user');
+
+      // Users can update their own profile (cannot escalate or alter role; immutable uid/createdAt protected)
+      allow update: if (isOwner(userId) || isSuperAdmin()) &&
+        isValidUser(request.resource.data, userId) &&
+        isUserImmutableFieldsUnchanged() &&
+        (isSuperAdmin() || !('role' in request.resource.data) || (
+          request.resource.data.role == 'user' &&
+          (!('role' in resource.data) || request.resource.data.role == resource.data.role)
+        ));
+
+      // Users can delete their own profile or Super Admin can delete any user profile
+      allow delete: if isOwner(userId) || isSuperAdmin();
     }
 
     // Organizations collection
@@ -25,6 +181,11 @@ service cloud.firestore {
     match /public_cards/{cardId} {
       allow read: if true;
       allow write, delete: if request.auth != null;
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
