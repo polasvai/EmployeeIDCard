@@ -72,23 +72,52 @@ export default function RecordsPage() {
     async function fetchRecords() {
       setLoading(true);
 
-      // Load saved templates
-      const savedTemplates = localStorage.getItem('id_studio_templates');
-      if (savedTemplates) {
+      // Load saved templates from Firestore or localStorage and resolve Company Default
+      let loadedTemplates = DEFAULT_TEMPLATES;
+      if (isFirebaseConfigured && db && currentUser?.uid) {
         try {
-          const parsed = JSON.parse(savedTemplates);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setTemplates(parsed);
+          const tSnap = await getDocs(collection(db, 'organizations', currentUser.uid, 'templates'));
+          if (!tSnap.empty) {
+            loadedTemplates = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
           }
         } catch (e) {}
       }
 
-      // Load saved template if available
-      const savedTemplate = localStorage.getItem('id_studio_active_template');
-      if (savedTemplate) {
-        try {
-          setActiveTemplate(JSON.parse(savedTemplate));
-        } catch (e) {}
+      if (loadedTemplates === DEFAULT_TEMPLATES) {
+        const savedTemplates = localStorage.getItem('id_studio_templates');
+        if (savedTemplates) {
+          try {
+            const parsed = JSON.parse(savedTemplates);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              loadedTemplates = parsed;
+            }
+          } catch (e) {}
+        }
+      }
+      setTemplates(loadedTemplates);
+
+      const defaultTplId =
+        organization?.defaultTemplateId ||
+        localStorage.getItem('id_studio_default_template_id') ||
+        '';
+      const defaultTpl =
+        (defaultTplId && loadedTemplates.find((t) => t.id === defaultTplId)) ||
+        loadedTemplates.find((t) => t.isDefault);
+
+      if (defaultTpl) {
+        setActiveTemplate(defaultTpl);
+      } else {
+        const savedTemplate = localStorage.getItem('id_studio_active_template');
+        if (savedTemplate) {
+          try {
+            setActiveTemplate(JSON.parse(savedTemplate));
+          } catch (e) {
+            setActiveTemplate(loadedTemplates[0]);
+          }
+        } else {
+          setActiveTemplate(loadedTemplates[0]);
+        }
       }
 
       if (isFirebaseConfigured && db && currentUser?.uid) {
@@ -466,6 +495,11 @@ export default function RecordsPage() {
           records={recordsToPrint}
           template={activeTemplate}
           templates={templates}
+          defaultTemplateId={
+            organization?.defaultTemplateId ||
+            localStorage.getItem('id_studio_default_template_id') ||
+            activeTemplate?.id
+          }
           onMarkPrinted={handleMarkPrinted}
           onSendToPrint={handleSendToPrint}
         />

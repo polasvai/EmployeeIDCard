@@ -21,6 +21,8 @@ export default function PrintPreviewModal({
   records = [],
   template,
   templates = [],
+  defaultTemplateId = '',
+  orgDefaultsMap = {},
   onMarkPrinted,
   onSendToPrint,
 }) {
@@ -28,7 +30,7 @@ export default function PrintPreviewModal({
   const [mode, setMode] = useState('a4'); // 'a4' | 'a3' | 'single'
   const [includeBack, setIncludeBack] = useState(true);
   const [mirrorBack, setMirrorBack] = useState(true);
-  const [selectedTemplateId, setSelectedTemplateId] = useState('assigned'); // 'assigned' or specific template ID
+  const [selectedTemplateId, setSelectedTemplateId] = useState('company_default'); // 'company_default' | 'assigned' | specific template ID
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0, percentage: 0, statusText: '' });
   const [error, setError] = useState(null);
@@ -37,10 +39,18 @@ export default function PrintPreviewModal({
 
   if (!isOpen) return null;
 
+  const companyDefaultTemplate =
+    (defaultTemplateId && templates.find((t) => t.id === defaultTemplateId)) ||
+    templates.find((t) => t.isDefault) ||
+    template ||
+    templates[0];
+
   const activeTemplate =
-    selectedTemplateId !== 'assigned'
-      ? templates.find((t) => t.id === selectedTemplateId) || template
-      : template;
+    selectedTemplateId === 'company_default'
+      ? companyDefaultTemplate
+      : selectedTemplateId !== 'assigned'
+      ? templates.find((t) => t.id === selectedTemplateId) || companyDefaultTemplate
+      : companyDefaultTemplate;
 
   const isLandscape = activeTemplate?.orientation !== 'portrait';
   const cardsPerSheet =
@@ -77,12 +87,17 @@ export default function PrintPreviewModal({
       setError(null);
       setSuccessMsg(null);
 
+      const useCompanyDefault = selectedTemplateId === 'company_default';
+
       const result = await exportCardsPdf({
         template: activeTemplate,
         templates,
-        records: selectedTemplateId === 'assigned'
-          ? records
-          : records.map((r) => ({ ...r, templateId: selectedTemplateId })),
+        orgDefaultsMap,
+        useCompanyDefault,
+        records:
+          useCompanyDefault || selectedTemplateId === 'assigned'
+            ? records
+            : records.map((r) => ({ ...r, templateId: selectedTemplateId })),
         mode,
         includeBack,
         mirrorBack,
@@ -161,7 +176,7 @@ export default function PrintPreviewModal({
           )}
 
           {/* Template Selection */}
-          {templates && templates.length > 1 && (
+          {templates && templates.length > 0 && (
             <div className="space-y-1.5 p-3 bg-slate-800/40 rounded-xl border border-slate-800">
               <label className="font-semibold text-slate-300 uppercase tracking-wider text-[11px] block">
                 Card Design Template:
@@ -171,8 +186,11 @@ export default function PrintPreviewModal({
                 onChange={(e) => setSelectedTemplateId(e.target.value)}
                 className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:border-indigo-500 text-xs"
               >
+                <option value="company_default">
+                  ★ Use Company Default Template ({companyDefaultTemplate?.name || 'Default'})
+                </option>
                 <option value="assigned">
-                  ⚡ Use Each Member&apos;s Assigned Department Template (Automatic)
+                  ⚡ Use Each Member&apos;s Assigned Department Template
                 </option>
                 {templates.map((tpl) => (
                   <option key={tpl.id} value={tpl.id}>

@@ -320,6 +320,8 @@ export async function exportCardsPdf({
   template,
   templates = [],
   templatesMap = {},
+  orgDefaultsMap = {},
+  useCompanyDefault = false,
   records,
   mode = 'a4',
   includeBack = true,
@@ -342,8 +344,17 @@ export async function exportCardsPdf({
   }
 
   const getRecordTemplate = (rec) => {
+    if (useCompanyDefault) {
+      if (rec.orgId && orgDefaultsMap[rec.orgId]) {
+        return orgDefaultsMap[rec.orgId];
+      }
+      if (template) return template;
+    }
     if (rec.templateId && tplMap[rec.templateId]) {
       return tplMap[rec.templateId];
+    }
+    if (rec.orgId && orgDefaultsMap[rec.orgId]) {
+      return orgDefaultsMap[rec.orgId];
     }
     return template || Object.values(tplMap)[0];
   };

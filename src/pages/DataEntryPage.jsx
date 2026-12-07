@@ -29,7 +29,7 @@ import CompanyInfoForm from '../components/records/CompanyInfoForm';
 import BulkImportModal from '../components/records/BulkImportModal';
 import { DEFAULT_TEMPLATES, DEFAULT_TEMPLATE } from '../constants/printSpecs';
 import { db, isFirebaseConfigured } from '../config/firebase';
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, collection, serverTimestamp } from 'firebase/firestore';
 import { compressImageFile } from '../utils/imageProcessor';
 
 const INITIAL_FORM = {
@@ -70,7 +70,7 @@ const INITIAL_FORM = {
 };
 
 export default function DataEntryPage() {
-  const { currentUser } = useAuth();
+  const { currentUser, organization } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const editId = searchParams.get('id');
@@ -103,22 +103,43 @@ export default function DataEntryPage() {
 
   // Load templates & existing record (if editing)
   useEffect(() => {
-    // 1. Load templates
-    const savedTemplates = localStorage.getItem('id_studio_templates');
-    let loadedTemplates = DEFAULT_TEMPLATES;
-    if (savedTemplates) {
-      try {
-        const parsed = JSON.parse(savedTemplates);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          loadedTemplates = parsed;
-        }
-      } catch (e) {}
-    }
-    setTemplates(loadedTemplates);
+    async function initData() {
+      // 1. Load templates (Firestore first, then localStorage)
+      let loadedTemplates = DEFAULT_TEMPLATES;
+      if (isFirebaseConfigured && db && currentUser?.uid) {
+        try {
+          const tSnap = await getDocs(collection(db, 'organizations', currentUser.uid, 'templates'));
+          if (!tSnap.empty) {
+            loadedTemplates = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
+          }
+        } catch (e) {}
+      }
 
-    // 2. If editing existing record:
-    if (editId) {
-      const loadRecord = async () => {
+      if (loadedTemplates === DEFAULT_TEMPLATES) {
+        const savedTemplates = localStorage.getItem('id_studio_templates');
+        if (savedTemplates) {
+          try {
+            const parsed = JSON.parse(savedTemplates);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              loadedTemplates = parsed;
+            }
+          } catch (e) {}
+        }
+      }
+      setTemplates(loadedTemplates);
+
+      const defaultTplId =
+        organization?.defaultTemplateId ||
+        localStorage.getItem('id_studio_default_template_id') ||
+        '';
+      const defaultTpl =
+        (defaultTplId && loadedTemplates.find((t) => t.id === defaultTplId)) ||
+        loadedTemplates.find((t) => t.isDefault) ||
+        loadedTemplates[0];
+
+      // 2. If editing existing record:
+      if (editId) {
         if (isFirebaseConfigured && db && currentUser?.uid) {
           try {
             const docRef = doc(db, 'organizations', currentUser.uid, 'records', editId);
@@ -132,7 +153,7 @@ export default function DataEntryPage() {
               };
               setFormData(rec);
               const matchedTemplate =
-                loadedTemplates.find((t) => t.id === rec.templateId) || loadedTemplates[0];
+                loadedTemplates.find((t) => t.id === rec.templateId) || defaultTpl;
               setActiveTemplate(matchedTemplate);
               return;
             }
@@ -154,19 +175,19 @@ export default function DataEntryPage() {
               };
               setFormData(rec);
               const matchedTemplate =
-                loadedTemplates.find((t) => t.id === rec.templateId) || loadedTemplates[0];
+                loadedTemplates.find((t) => t.id === rec.templateId) || defaultTpl;
               setActiveTemplate(matchedTemplate);
             }
           } catch (e) {}
         }
-      };
-      loadRecord();
-    } else {
-      // New record: default to first template
-      setActiveTemplate(loadedTemplates[0]);
-      setFormData((prev) => ({ ...prev, templateId: loadedTemplates[0].id }));
+      } else {
+        // New record: default to company's Default template
+        setActiveTemplate(defaultTpl);
+        setFormData((prev) => ({ ...prev, templateId: defaultTpl.id }));
+      }
     }
-  }, [editId, currentUser]);
+    initData();
+  }, [editId, currentUser, organization?.defaultTemplateId]);
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -1320,6 +1341,11 @@ export default function DataEntryPage() {
           records={[previewRecord]}
           template={activeTemplate}
           templates={templates}
+          defaultTemplateId={
+            organization?.defaultTemplateId ||
+            localStorage.getItem('id_studio_default_template_id') ||
+            activeTemplate?.id
+          }
           onMarkPrinted={() => setFormData((prev) => ({ ...prev, printStatus: 'printed' }))}
         />
       )}

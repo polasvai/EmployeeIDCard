@@ -40,6 +40,8 @@ import {
   PenTool,
   RefreshCw,
   Calendar,
+  Palette,
+  Star,
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
@@ -89,21 +91,25 @@ export default function SuperAdminPage() {
   // Print Modal State
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printTargetCards, setPrintTargetCards] = useState([]);
+  const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
 
   const [syncing, setSyncing] = useState(false);
 
-  // Load records from all organizations in Firestore
+  // Load records and templates from all organizations in Firestore
   const loadAllRecords = async () => {
     if (isFirebaseConfigured && db) {
       try {
         const orgsCol = collection(db, 'organizations');
         const orgsSnap = await getDocs(orgsCol);
         let allRecs = [];
+        const tplMapByOrg = {};
         await Promise.all(
           orgsSnap.docs.map(async (orgDoc) => {
             const orgData = orgDoc.data();
-            const recsCol = collection(db, 'organizations', orgDoc.id, 'records');
-            const recsSnap = await getDocs(recsCol);
+            const [recsSnap, tplsSnap] = await Promise.all([
+              getDocs(collection(db, 'organizations', orgDoc.id, 'records')),
+              getDocs(collection(db, 'organizations', orgDoc.id, 'templates')).catch(() => null),
+            ]);
             recsSnap.docs.forEach((d) => {
               allRecs.push({
                 id: d.id,
@@ -112,8 +118,12 @@ export default function SuperAdminPage() {
                 ...d.data(),
               });
             });
+            if (tplsSnap && !tplsSnap.empty) {
+              tplMapByOrg[orgDoc.id] = tplsSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
+            }
           })
         );
+        setOrgTemplatesMap(tplMapByOrg);
         setRecords(allRecs);
         localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(allRecs));
         return;
@@ -478,7 +488,7 @@ export default function SuperAdminPage() {
           {/* Queue Filter & Controls Bar */}
           <div className="p-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
             {/* Search */}
-            <div className="relative flex-1 min-w-[240px]">
+            <div className="relative flex-1 min-w-[200px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -487,6 +497,23 @@ export default function SuperAdminPage() {
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full bg-slate-800/80 border border-slate-700 rounded-xl pl-9 pr-3 py-2 text-slate-200 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500 text-xs"
               />
+            </div>
+
+            {/* Company Filter Dropdown */}
+            <div className="flex items-center gap-1.5 bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-700">
+              <Building2 className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+              <select
+                value={orgFilter}
+                onChange={(e) => setOrgFilter(e.target.value)}
+                className="bg-transparent text-slate-200 text-xs font-medium focus:outline-none cursor-pointer max-w-[180px]"
+              >
+                <option value="all" className="bg-slate-900">All Companies ({records.length})</option>
+                {(allOrganizations || []).map((org) => (
+                  <option key={org.id} value={org.id} className="bg-slate-900">
+                    {org.name || org.ownerEmail || org.id}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Status Filter Tabs */}
@@ -866,6 +893,20 @@ export default function SuperAdminPage() {
                               <p className="text-[10px] text-slate-500 font-mono">
                                 ID: {org.id}
                               </p>
+                              {(() => {
+                                const orgTpls = orgTemplatesMap[org.id] || [];
+                                const defTpl =
+                                  (org.defaultTemplateId &&
+                                    (orgTpls.find((t) => t.id === org.defaultTemplateId) ||
+                                      DEFAULT_TEMPLATES.find((t) => t.id === org.defaultTemplateId))) ||
+                                  orgTpls.find((t) => t.isDefault);
+                                return defTpl ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold mt-0.5">
+                                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                                    Default: {defTpl.name}
+                                  </span>
+                                ) : null;
+                              })()}
                             </div>
                           </div>
                         </td>
@@ -991,7 +1032,16 @@ export default function SuperAdminPage() {
 
                         {/* Actions */}
                         <td className="p-3.5 text-right">
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Link
+                              to={`/designer?orgId=${org.id}`}
+                              title="Open Card Designer & Set Default Template for this company"
+                              className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 font-semibold text-xs transition-colors flex items-center gap-1"
+                            >
+                              <Palette className="w-3.5 h-3.5" />
+                              <span>Design</span>
+                            </Link>
+
                             <button
                               onClick={() => setSelectedOrgModal(org)}
                               title="View full organization profile & assets"
@@ -1008,7 +1058,7 @@ export default function SuperAdminPage() {
                               className="px-3 py-1.5 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 hover:text-white border border-purple-500/30 font-semibold text-xs transition-colors flex items-center gap-1.5"
                             >
                               <Printer className="w-3.5 h-3.5" />
-                              <span>View Cards</span>
+                              <span>Cards</span>
                             </button>
                           </div>
                         </td>
@@ -1430,16 +1480,72 @@ export default function SuperAdminPage() {
       })()}
 
       {/* Super Admin PDF Modal */}
-      {isPrintModalOpen && (
-        <PrintPreviewModal
-          isOpen={isPrintModalOpen}
-          onClose={() => setIsPrintModalOpen(false)}
-          records={printTargetCards}
-          templates={DEFAULT_TEMPLATES}
-          template={DEFAULT_TEMPLATES[0]}
-          onMarkPrinted={(ids, status) => handleUpdateStatus(ids, status || 'printed')}
-        />
-      )}
+      {isPrintModalOpen && (() => {
+        // Build orgDefaultsMap so every company's cards automatically use its Default Template
+        const orgDefaultsMap = {};
+        (allOrganizations || []).forEach((org) => {
+          const tpls = orgTemplatesMap[org.id] || [];
+          const matchedDefault =
+            (org.defaultTemplateId &&
+              (tpls.find((t) => t.id === org.defaultTemplateId) ||
+                DEFAULT_TEMPLATES.find((t) => t.id === org.defaultTemplateId))) ||
+            tpls.find((t) => t.isDefault) ||
+            tpls[0];
+          if (matchedDefault) {
+            orgDefaultsMap[org.id] = matchedDefault;
+          }
+        });
+
+        // Determine primary company for the selected print batch
+        const uniqueOrgIds = Array.from(
+          new Set(printTargetCards.map((c) => c.orgId).filter(Boolean))
+        );
+        const primaryOrgId =
+          uniqueOrgIds.length === 1
+            ? uniqueOrgIds[0]
+            : orgFilter !== 'all'
+            ? orgFilter
+            : uniqueOrgIds[0];
+
+        const primaryOrg = (allOrganizations || []).find((o) => o.id === primaryOrgId);
+        const primaryOrgTemplates =
+          (primaryOrgId && orgTemplatesMap[primaryOrgId]) || [];
+
+        // Combine company custom templates + all known org templates + defaults (deduped by id)
+        const combinedMap = new Map();
+        primaryOrgTemplates.forEach((t) => combinedMap.set(t.id, t));
+        if (uniqueOrgIds.length > 1) {
+          uniqueOrgIds.forEach((oid) => {
+            (orgTemplatesMap[oid] || []).forEach((t) => {
+              if (!combinedMap.has(t.id)) combinedMap.set(t.id, t);
+            });
+          });
+        }
+        DEFAULT_TEMPLATES.forEach((t) => {
+          if (!combinedMap.has(t.id)) combinedMap.set(t.id, t);
+        });
+        const modalTemplates = Array.from(combinedMap.values());
+
+        const resolvedDefaultId = primaryOrg?.defaultTemplateId || '';
+        const primaryDefaultTemplate =
+          (primaryOrgId && orgDefaultsMap[primaryOrgId]) ||
+          (resolvedDefaultId && modalTemplates.find((t) => t.id === resolvedDefaultId)) ||
+          modalTemplates[0] ||
+          DEFAULT_TEMPLATES[0];
+
+        return (
+          <PrintPreviewModal
+            isOpen={isPrintModalOpen}
+            onClose={() => setIsPrintModalOpen(false)}
+            records={printTargetCards}
+            templates={modalTemplates}
+            template={primaryDefaultTemplate}
+            defaultTemplateId={primaryDefaultTemplate?.id || resolvedDefaultId}
+            orgDefaultsMap={orgDefaultsMap}
+            onMarkPrinted={(ids, status) => handleUpdateStatus(ids, status || 'printed')}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import CardCanvas from '../components/designer/CardCanvas';
 import ElementToolbar from '../components/designer/ElementToolbar';
@@ -10,6 +10,7 @@ import { db, isFirebaseConfigured } from '../config/firebase';
 import {
   collection,
   getDocs,
+  getDoc,
   doc,
   setDoc,
   deleteDoc,
@@ -27,6 +28,8 @@ import {
   Trash2,
   Layers,
   Building,
+  Building2,
+  Star,
   X,
   Lock,
   Sliders,
@@ -34,11 +37,29 @@ import {
 
 const LOCAL_STORAGE_KEY_TEMPLATES = 'id_studio_templates';
 const LOCAL_STORAGE_KEY_ACTIVE_ID = 'id_studio_active_template_id';
+const LOCAL_STORAGE_KEY_DEFAULT_ID = 'id_studio_default_template_id';
 
 export default function DesignerPage() {
-  const { currentUser, organization, isSuperAdmin } = useAuth();
+  const {
+    currentUser,
+    organization,
+    allOrganizations,
+    refreshAdminDirectory,
+    updateOrganizationProfile,
+    isSuperAdmin,
+  } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlOrgId = searchParams.get('orgId');
+
+  const [selectedCompanyId, setSelectedCompanyId] = useState(urlOrgId || '');
   const [templates, setTemplates] = useState(DEFAULT_TEMPLATES);
   const [activeTemplateId, setActiveTemplateId] = useState(DEFAULT_TEMPLATES[0].id);
+  const [defaultTemplateId, setDefaultTemplateId] = useState(
+    () => localStorage.getItem(LOCAL_STORAGE_KEY_DEFAULT_ID) || ''
+  );
+  const [loadingOrgTemplates, setLoadingOrgTemplates] = useState(false);
+  const [settingDefault, setSettingDefault] = useState(false);
+
   const [currentSide, setCurrentSide] = useState('front'); // 'front' | 'back'
   const [selectedId, setSelectedId] = useState(null);
   const [showSafeGuides, setShowSafeGuides] = useState(true);
@@ -47,6 +68,25 @@ export default function DesignerPage() {
   const [notification, setNotification] = useState(null);
 
   const [mobileDesignerTab, setMobileDesignerTab] = useState('canvas'); // 'canvas' | 'layers' | 'properties'
+
+  // Keep selectedCompanyId synced with ?orgId= URL param or current user's uid
+  useEffect(() => {
+    if (urlOrgId) {
+      setSelectedCompanyId(urlOrgId);
+    } else if (!selectedCompanyId && currentUser?.uid) {
+      setSelectedCompanyId(currentUser.uid);
+    }
+  }, [urlOrgId, currentUser?.uid]);
+
+  const targetOrgId =
+    isSuperAdmin && selectedCompanyId ? selectedCompanyId : currentUser?.uid;
+  const isEditingOwnOrg = !targetOrgId || targetOrgId === currentUser?.uid;
+
+  const selectedCompanyObj =
+    (allOrganizations || []).find((o) => o.id === targetOrgId) ||
+    (isEditingOwnOrg ? organization : null);
+  const selectedCompanyName =
+    selectedCompanyObj?.name || (isEditingOwnOrg ? 'My Studio' : targetOrgId || 'Organization');
 
   // New Template Modal state
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
@@ -57,17 +97,57 @@ export default function DesignerPage() {
     cloneFromId: 'tpl-corporate',
   });
 
-  // Load templates from Firestore or localStorage
+  // Load templates & defaultTemplateId for the target organization
   useEffect(() => {
     async function loadTemplates() {
-      if (isFirebaseConfigured && db && currentUser?.uid) {
+      if (!targetOrgId) return;
+      setLoadingOrgTemplates(true);
+
+      if (isFirebaseConfigured && db) {
         try {
-          const tCol = collection(db, 'organizations', currentUser.uid, 'templates');
-          const snap = await getDocs(tCol);
-          if (!snap.empty) {
-            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          const [tSnap, orgSnap] = await Promise.all([
+            getDocs(collection(db, 'organizations', targetOrgId, 'templates')),
+            getDoc(doc(db, 'organizations', targetOrgId)),
+          ]);
+
+          const orgDefaultId =
+            (orgSnap.exists() ? orgSnap.data()?.defaultTemplateId : null) ||
+            (allOrganizations || []).find((o) => o.id === targetOrgId)?.defaultTemplateId ||
+            '';
+
+          if (!tSnap.empty) {
+            const list = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            const resolvedDefault =
+              orgDefaultId && list.some((t) => t.id === orgDefaultId)
+                ? orgDefaultId
+                : list.find((t) => t.isDefault)?.id || '';
+
             setTemplates(list);
-            setActiveTemplateId(list[0].id);
+            setDefaultTemplateId(resolvedDefault);
+            setActiveTemplateId(
+              resolvedDefault && list.some((t) => t.id === resolvedDefault)
+                ? resolvedDefault
+                : list[0].id
+            );
+
+            if (isEditingOwnOrg) {
+              localStorage.setItem(LOCAL_STORAGE_KEY_TEMPLATES, JSON.stringify(list));
+              if (resolvedDefault) {
+                localStorage.setItem(LOCAL_STORAGE_KEY_DEFAULT_ID, resolvedDefault);
+              }
+            }
+            setLoadingOrgTemplates(false);
+            return;
+          } else {
+            // Company has no saved custom templates yet -> show starter presets
+            setTemplates(DEFAULT_TEMPLATES);
+            setDefaultTemplateId(orgDefaultId || '');
+            setActiveTemplateId(
+              orgDefaultId && DEFAULT_TEMPLATES.some((t) => t.id === orgDefaultId)
+                ? orgDefaultId
+                : DEFAULT_TEMPLATES[0].id
+            );
+            setLoadingOrgTemplates(false);
             return;
           }
         } catch (e) {
@@ -75,8 +155,14 @@ export default function DesignerPage() {
         }
       }
 
-      // Local storage fallback
+      // Local storage fallback (for non-Firebase mode or own org)
       const saved = localStorage.getItem(LOCAL_STORAGE_KEY_TEMPLATES);
+      const savedDefault =
+        selectedCompanyObj?.defaultTemplateId ||
+        localStorage.getItem(LOCAL_STORAGE_KEY_DEFAULT_ID) ||
+        '';
+      setDefaultTemplateId(savedDefault);
+
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -85,9 +171,12 @@ export default function DesignerPage() {
             const savedActiveId = localStorage.getItem(LOCAL_STORAGE_KEY_ACTIVE_ID);
             if (savedActiveId && parsed.some((t) => t.id === savedActiveId)) {
               setActiveTemplateId(savedActiveId);
+            } else if (savedDefault && parsed.some((t) => t.id === savedDefault)) {
+              setActiveTemplateId(savedDefault);
             } else {
               setActiveTemplateId(parsed[0].id);
             }
+            setLoadingOrgTemplates(false);
             return;
           }
         } catch (e) {}
@@ -97,43 +186,56 @@ export default function DesignerPage() {
       setTemplates(DEFAULT_TEMPLATES);
       setActiveTemplateId(DEFAULT_TEMPLATES[0].id);
       localStorage.setItem(LOCAL_STORAGE_KEY_TEMPLATES, JSON.stringify(DEFAULT_TEMPLATES));
+      setLoadingOrgTemplates(false);
     }
 
     loadTemplates();
-  }, [currentUser]);
+  }, [targetOrgId]);
 
   const activeTemplate =
     templates.find((t) => t.id === activeTemplateId) || templates[0] || DEFAULT_TEMPLATE;
 
   const showToast = (message, type = 'success') => {
     setNotification({ message, type });
-    setTimeout(() => setNotification(null), 3000);
+    setTimeout(() => setNotification(null), 3500);
   };
 
   const saveTemplatesState = (updatedList, targetId = activeTemplateId) => {
     setTemplates(updatedList);
     setActiveTemplateId(targetId);
-    localStorage.setItem(LOCAL_STORAGE_KEY_TEMPLATES, JSON.stringify(updatedList));
-    localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_ID, targetId);
-    // Also save active template for legacy compatibility
-    const active = updatedList.find((t) => t.id === targetId) || updatedList[0];
-    localStorage.setItem('id_studio_active_template', JSON.stringify(active));
+    if (isEditingOwnOrg) {
+      localStorage.setItem(LOCAL_STORAGE_KEY_TEMPLATES, JSON.stringify(updatedList));
+      localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_ID, targetId);
+      const active = updatedList.find((t) => t.id === targetId) || updatedList[0];
+      localStorage.setItem('id_studio_active_template', JSON.stringify(active));
+    }
+  };
+
+  const handleCompanyChange = (orgId) => {
+    setSelectedCompanyId(orgId);
+    setSelectedId(null);
+    if (orgId && orgId !== currentUser?.uid) {
+      setSearchParams({ orgId });
+    } else {
+      setSearchParams({});
+    }
   };
 
   const handleSave = async () => {
     try {
       setSaving(true);
 
-      if (isFirebaseConfigured && db && currentUser?.uid) {
-        const tDoc = doc(db, 'organizations', currentUser.uid, 'templates', activeTemplate.id);
+      if (isFirebaseConfigured && db && targetOrgId) {
+        const tDoc = doc(db, 'organizations', targetOrgId, 'templates', activeTemplate.id);
         await setDoc(tDoc, {
           ...activeTemplate,
+          isDefault: activeTemplate.id === defaultTemplateId,
           updatedAt: serverTimestamp(),
         });
       }
 
       saveTemplatesState(templates, activeTemplate.id);
-      showToast(`Template "${activeTemplate.name}" saved!`);
+      showToast(`Template "${activeTemplate.name}" saved for ${selectedCompanyName}!`);
     } catch (err) {
       console.error('Error saving template:', err);
       showToast(err.message || 'Failed to save template', 'error');
@@ -142,13 +244,77 @@ export default function DesignerPage() {
     }
   };
 
+  const handleSetAsDefault = async (targetTplId = activeTemplate.id) => {
+    const targetTpl = templates.find((t) => t.id === targetTplId) || activeTemplate;
+    if (!targetTpl) return;
+
+    try {
+      setSettingDefault(true);
+
+      const updatedList = templates.map((t) => ({
+        ...t,
+        isDefault: t.id === targetTpl.id,
+      }));
+      setDefaultTemplateId(targetTpl.id);
+      saveTemplatesState(updatedList, targetTpl.id);
+
+      if (isEditingOwnOrg) {
+        localStorage.setItem(LOCAL_STORAGE_KEY_DEFAULT_ID, targetTpl.id);
+        localStorage.setItem('id_studio_active_template', JSON.stringify({ ...targetTpl, isDefault: true }));
+        if (updateOrganizationProfile) {
+          await updateOrganizationProfile({ defaultTemplateId: targetTpl.id });
+        }
+      }
+
+      if (isFirebaseConfigured && db && targetOrgId) {
+        // Save the chosen default template to the company's templates subcollection
+        const tplRef = doc(db, 'organizations', targetOrgId, 'templates', targetTpl.id);
+        await setDoc(
+          tplRef,
+          {
+            ...targetTpl,
+            isDefault: true,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        // Save defaultTemplateId on the company's organization document
+        const orgRef = doc(db, 'organizations', targetOrgId);
+        await setDoc(
+          orgRef,
+          {
+            defaultTemplateId: targetTpl.id,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+
+        if (isSuperAdmin && refreshAdminDirectory) {
+          refreshAdminDirectory();
+        }
+      }
+
+      showToast(
+        `"${targetTpl.name}" is now Default for ${selectedCompanyName}. All print commands will use it!`
+      );
+    } catch (err) {
+      console.error('Error setting default template:', err);
+      showToast(err.message || 'Failed to set default template', 'error');
+    } finally {
+      setSettingDefault(false);
+    }
+  };
+
   const handleSwitchTemplate = (id) => {
     setActiveTemplateId(id);
     setSelectedId(null);
-    localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_ID, id);
-    const target = templates.find((t) => t.id === id);
-    if (target) {
-      localStorage.setItem('id_studio_active_template', JSON.stringify(target));
+    if (isEditingOwnOrg) {
+      localStorage.setItem(LOCAL_STORAGE_KEY_ACTIVE_ID, id);
+      const target = templates.find((t) => t.id === id);
+      if (target) {
+        localStorage.setItem('id_studio_active_template', JSON.stringify(target));
+      }
     }
   };
 
@@ -169,6 +335,7 @@ export default function DesignerPage() {
       name: newTemplateForm.name.trim(),
       department: newTemplateForm.department.trim() || 'General',
       orientation: newTemplateForm.orientation,
+      isDefault: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -176,9 +343,9 @@ export default function DesignerPage() {
     const updated = [...templates, newTemplate];
     saveTemplatesState(updated, newId);
 
-    if (isFirebaseConfigured && db && currentUser?.uid) {
+    if (isFirebaseConfigured && db && targetOrgId) {
       try {
-        const tDoc = doc(db, 'organizations', currentUser.uid, 'templates', newId);
+        const tDoc = doc(db, 'organizations', targetOrgId, 'templates', newId);
         await setDoc(tDoc, {
           ...newTemplate,
           createdAt: serverTimestamp(),
@@ -205,6 +372,7 @@ export default function DesignerPage() {
       ...activeTemplate,
       id: dupId,
       name: `${activeTemplate.name} (Copy)`,
+      isDefault: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -212,9 +380,9 @@ export default function DesignerPage() {
     const updated = [...templates, duplicated];
     saveTemplatesState(updated, dupId);
 
-    if (isFirebaseConfigured && db && currentUser?.uid) {
+    if (isFirebaseConfigured && db && targetOrgId) {
       try {
-        const tDoc = doc(db, 'organizations', currentUser.uid, 'templates', dupId);
+        const tDoc = doc(db, 'organizations', targetOrgId, 'templates', dupId);
         await setDoc(tDoc, {
           ...duplicated,
           createdAt: serverTimestamp(),
@@ -242,9 +410,9 @@ export default function DesignerPage() {
     const nextId = remaining[0].id;
     saveTemplatesState(remaining, nextId);
 
-    if (isFirebaseConfigured && db && currentUser?.uid) {
+    if (isFirebaseConfigured && db && targetOrgId) {
       try {
-        const tDoc = doc(db, 'organizations', currentUser.uid, 'templates', activeTemplate.id);
+        const tDoc = doc(db, 'organizations', targetOrgId, 'templates', activeTemplate.id);
         await deleteDoc(tDoc);
       } catch (err) {
         console.warn('Firestore template delete failed:', err);
@@ -411,22 +579,83 @@ export default function DesignerPage() {
 
       {/* Top Designer Sub-Header Bar */}
       <div className="bg-slate-900 border-b border-slate-800 px-3 sm:px-6 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs">
-        {/* Template Switcher Dropdown & Management */}
-        <div className="flex items-center gap-2.5">
+        {/* Company Selector (Super Admin) & Template Switcher */}
+        <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && (
+            <div className="flex items-center gap-1.5 bg-purple-950/50 p-1 rounded-xl border border-purple-500/40">
+              <Building2 className="w-3.5 h-3.5 text-purple-400 ml-2 shrink-0" />
+              <select
+                value={targetOrgId || ''}
+                onChange={(e) => handleCompanyChange(e.target.value)}
+                className="bg-transparent text-purple-100 font-semibold text-xs focus:outline-none pr-2 cursor-pointer max-w-[180px] sm:max-w-[230px]"
+                title="Select Company / Organization to manage templates"
+              >
+                {currentUser?.uid && (
+                  <option value={currentUser.uid} className="bg-slate-900 text-slate-100">
+                    Super Admin Studio (Default)
+                  </option>
+                )}
+                {(allOrganizations || [])
+                  .filter((o) => o.id !== currentUser?.uid && o.id !== 'superadmin-hq')
+                  .map((org) => (
+                    <option key={org.id} value={org.id} className="bg-slate-900 text-slate-100">
+                      {org.name || org.ownerEmail || org.id}
+                      {org.defaultTemplateId ? ' ★' : ''}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+
+          {/* Template Switcher Dropdown */}
           <div className="flex items-center gap-1.5 bg-slate-800 p-1 rounded-xl border border-slate-700">
-            <Layers className="w-3.5 h-3.5 text-indigo-400 ml-2" />
+            <Layers className="w-3.5 h-3.5 text-indigo-400 ml-2 shrink-0" />
             <select
               value={activeTemplate.id}
               onChange={(e) => handleSwitchTemplate(e.target.value)}
-              className="bg-transparent text-slate-100 font-semibold text-xs focus:outline-none pr-3 cursor-pointer"
+              disabled={loadingOrgTemplates}
+              className="bg-transparent text-slate-100 font-semibold text-xs focus:outline-none pr-2 cursor-pointer max-w-[200px] sm:max-w-xs"
             >
               {templates.map((tpl) => (
                 <option key={tpl.id} value={tpl.id} className="bg-slate-800 text-slate-200">
+                  {tpl.id === defaultTemplateId ? '★ [DEFAULT] ' : ''}
                   {tpl.name} ({tpl.department || 'All'} - {tpl.orientation})
                 </option>
               ))}
             </select>
           </div>
+
+          {/* Make Template Default Button */}
+          <button
+            type="button"
+            onClick={() => handleSetAsDefault(activeTemplate.id)}
+            disabled={settingDefault || activeTemplate.id === defaultTemplateId}
+            title={
+              activeTemplate.id === defaultTemplateId
+                ? `Currently the Default template for ${selectedCompanyName}`
+                : `Set "${activeTemplate.name}" as Default template for all prints`
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border font-semibold transition-all ${
+              activeTemplate.id === defaultTemplateId
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 cursor-default'
+                : 'bg-slate-800 hover:bg-amber-500/20 text-slate-200 hover:text-amber-300 border-slate-700 hover:border-amber-500/40'
+            }`}
+          >
+            <Star
+              className={`w-3.5 h-3.5 ${
+                activeTemplate.id === defaultTemplateId
+                  ? 'text-amber-400 fill-amber-400'
+                  : 'text-amber-400'
+              }`}
+            />
+            <span>
+              {settingDefault
+                ? 'Setting...'
+                : activeTemplate.id === defaultTemplateId
+                ? 'Default Template'
+                : 'Make Default'}
+            </span>
+          </button>
 
           <button
             onClick={() => setIsNewModalOpen(true)}
@@ -455,7 +684,7 @@ export default function DesignerPage() {
             </button>
           )}
 
-          <div className="h-4 w-px bg-slate-800 mx-1" />
+          <div className="hidden sm:block h-4 w-px bg-slate-800 mx-1" />
 
           {/* Department Tag input for active template */}
           <div className="flex items-center gap-1.5 text-slate-400 bg-slate-800/60 px-2.5 py-1 rounded-lg border border-slate-700">
