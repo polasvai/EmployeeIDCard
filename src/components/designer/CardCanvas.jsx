@@ -17,7 +17,7 @@ import {
 } from '../../utils/barcodeGenerator';
 
 // Helper component for handling image elements on Konva canvas
-function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName }) {
+function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName, companyObj }) {
   const [imageObj, setImageObj] = useState(null);
   const shapeRef = useRef(null);
 
@@ -56,6 +56,20 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName 
       img.src =
         elem.src ||
         'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="360" fill="%2394a3b8"><rect width="300" height="360" fill="%23e2e8f0"/><circle cx="150" cy="130" r="60"/><path d="M60 300 c0-50 40-70 90-70 s90 20 90 70"/></svg>';
+    } else if (elem.type === 'companyLogo') {
+      img.src =
+        elem.src ||
+        companyObj?.logoUrl ||
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect x="4" y="4" width="192" height="192" rx="16" fill="%23ecfeff" stroke="%2306b6d4" stroke-width="6" stroke-dasharray="12 8"/><text x="100" y="96" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230891b2" text-anchor="middle">COMPANY</text><text x="100" y="122" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230891b2" text-anchor="middle">LOGO</text></svg>';
+    } else if (elem.type === 'signature') {
+      img.src =
+        elem.src ||
+        companyObj?.signatorySignatureUrl ||
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="110"><rect x="4" y="4" width="292" height="102" rx="12" fill="%23fff1f2" fill-opacity="0.7" stroke="%23fb7185" stroke-width="4" stroke-dasharray="10 6"/><path d="M45 68 Q 90 25, 130 62 T 215 48 T 255 60" fill="none" stroke="%231e293b" stroke-width="5" stroke-linecap="round"/><text x="150" y="92" font-family="sans-serif" font-size="14" font-weight="bold" fill="%23e11d48" text-anchor="middle">AUTHORIZED SIGNATURE</text></svg>';
+    } else if (elem.type === 'image') {
+      img.src =
+        elem.src ||
+        'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect x="4" y="4" width="232" height="232" rx="14" fill="%23f0fdfa" stroke="%2314b8a6" stroke-width="6" stroke-dasharray="12 8"/><text x="120" y="114" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230d9488" text-anchor="middle">ADD PHOTO</text><text x="120" y="140" font-family="sans-serif" font-size="13" fill="%230f766e" text-anchor="middle">Upload in Inspector</text></svg>';
     } else if (elem.src) {
       img.src = elem.src;
     }
@@ -79,6 +93,8 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName 
     elem.lightColor,
     elem.lineColor,
     companyName,
+    companyObj?.logoUrl,
+    companyObj?.signatorySignatureUrl,
   ]);
 
   return (
@@ -88,6 +104,7 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName 
       y={elem.y}
       width={elem.width}
       height={elem.height}
+      opacity={elem.opacity !== undefined ? Number(elem.opacity) : 1}
       draggable={!elem.locked}
       onClick={onSelect}
       onTap={onSelect}
@@ -193,6 +210,7 @@ export default function CardCanvas({
   showSafeGuides = true,
   showBleedGuides = true,
   companyName = '',
+  companyObj = null,
 }) {
   const containerRef = useRef(null);
   const transformerRef = useRef(null);
@@ -316,7 +334,7 @@ export default function CardCanvas({
               if (elem.visible === false) return null;
               const isSelected = elem.id === selectedId;
 
-              if (['qrCode', 'barcode', 'photo', 'image'].includes(elem.type)) {
+              if (['qrCode', 'barcode', 'photo', 'image', 'companyLogo', 'signature'].includes(elem.type)) {
                 return (
                   <CanvasImageElement
                     key={elem.id}
@@ -325,6 +343,7 @@ export default function CardCanvas({
                     onSelect={() => onSelectId(elem.id)}
                     onChange={onUpdateElement}
                     companyName={companyName}
+                    companyObj={companyObj}
                   />
                 );
               }

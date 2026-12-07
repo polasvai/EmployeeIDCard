@@ -108,6 +108,7 @@ export default function PrintPreviewModal({
         orgDefaultsMap,
         orgDetailsMap,
         companyName: organization?.name || '',
+        companyInfo: organization || null,
         useCompanyDefault,
         records:
           useCompanyDefault || selectedTemplateId === 'assigned'

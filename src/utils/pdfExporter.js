@@ -167,6 +167,7 @@ export async function renderCardSideToCanvas(template, side, record, options = {
         try {
           const photoImg = await createImage(photoUrl);
           const r = elem.borderRadius || 0;
+          ctx.globalAlpha = elem.opacity !== undefined ? Number(elem.opacity) : 1;
 
           ctx.beginPath();
           if (r >= elemW / 2) {
@@ -247,13 +248,32 @@ export async function renderCardSideToCanvas(template, side, record, options = {
         break;
       }
 
+      case 'companyLogo':
+      case 'signature':
       case 'image': {
-        if (elem.src) {
+        const companyInfo = options.companyInfo || {};
+        const assetSrc =
+          elem.src ||
+          (elem.type === 'companyLogo'
+            ? companyInfo.logoUrl || record.organizationLogoUrl
+            : elem.type === 'signature'
+            ? companyInfo.signatorySignatureUrl || record.signatureUrl
+            : record[elem.fieldKey]);
+
+        if (assetSrc) {
           try {
-            const staticImg = await createImage(elem.src);
-            ctx.drawImage(staticImg, elemX, elemY, elemW, elemH);
+            const assetImg = await createImage(assetSrc);
+            ctx.globalAlpha = elem.opacity !== undefined ? Number(elem.opacity) : 1;
+            const r = elem.borderRadius || 0;
+            if (r > 0 && ctx.roundRect) {
+              ctx.beginPath();
+              ctx.roundRect(elemX, elemY, elemW, elemH, r);
+              ctx.closePath();
+              ctx.clip();
+            }
+            ctx.drawImage(assetImg, elemX, elemY, elemW, elemH);
           } catch (e) {
-            console.warn('Static image load error:', e);
+            console.warn(`${elem.type} image load error:`, e);
           }
         }
         break;
@@ -315,6 +335,7 @@ export async function exportCardsPdf({
   orgDefaultsMap = {},
   orgDetailsMap = {},
   companyName = '',
+  companyInfo = null,
   useCompanyDefault = false,
   records,
   mode = 'a4',
@@ -374,8 +395,10 @@ export async function exportCardsPdf({
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
     const recTemplate = getRecordTemplate(record);
+    const resolvedCompanyInfo =
+      (record.orgId && orgDetailsMap[record.orgId]) || companyInfo || {};
     const resolvedCompanyName =
-      (record.orgId && orgDetailsMap[record.orgId]?.name) ||
+      resolvedCompanyInfo.name ||
       record.organizationName ||
       record.orgName ||
       companyName ||
@@ -384,6 +407,7 @@ export async function exportCardsPdf({
     reportProgress(`Rendering front: ${record.fullName || `Card ${i + 1}`}`);
     const frontDataUrl = await renderCardSideToCanvas(recTemplate, 'front', record, {
       companyName: resolvedCompanyName,
+      companyInfo: resolvedCompanyInfo,
     });
 
     let backDataUrl = null;
@@ -391,6 +415,7 @@ export async function exportCardsPdf({
       reportProgress(`Rendering back: ${record.fullName || `Card ${i + 1}`}`);
       backDataUrl = await renderCardSideToCanvas(recTemplate, 'back', record, {
         companyName: resolvedCompanyName,
+        companyInfo: resolvedCompanyInfo,
       });
     }
 

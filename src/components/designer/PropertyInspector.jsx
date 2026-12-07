@@ -44,8 +44,23 @@ export default function PropertyInspector({
   onUpdateElement,
   background,
   onUpdateBackground,
+  companyObj = null,
 }) {
   const bgFileInputRef = useRef(null);
+  const elemFileInputRef = useRef(null);
+
+  const handleElementImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedElement) return;
+    e.target.value = '';
+
+    try {
+      const { dataUrl } = await compressImageFile(file, 900, 900, 0.92, true);
+      onUpdateElement({ ...selectedElement, src: dataUrl });
+    } catch (err) {
+      console.error('Failed to load element image:', err);
+    }
+  };
 
   const handleBgImageUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -546,12 +561,177 @@ export default function PropertyInspector({
         </div>
       )}
 
+      {/* Company Logo, Signature & Add Photo Properties + Transparency Control */}
+      {['companyLogo', 'signature', 'image'].includes(selectedElement.type) && (() => {
+        const isLogo = selectedElement.type === 'companyLogo';
+        const isSig = selectedElement.type === 'signature';
+        const orgFallbackSrc = isLogo
+          ? companyObj?.logoUrl || ''
+          : isSig
+          ? companyObj?.signatorySignatureUrl || ''
+          : '';
+        const effectivePreview = selectedElement.src || orgFallbackSrc;
+        const opacityValue =
+          selectedElement.opacity !== undefined ? Number(selectedElement.opacity) : 1;
+        const transparencyPct = Math.round((1 - opacityValue) * 100);
+
+        return (
+          <div className="space-y-3.5 pt-2 border-t border-slate-800">
+            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-400 uppercase tracking-wider">
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>
+                {isLogo
+                  ? 'Company Logo & Transparency'
+                  : isSig
+                  ? 'Signature & Transparency'
+                  : 'Custom Photo & Transparency'}
+              </span>
+            </label>
+
+            <input
+              ref={elemFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleElementImageUpload}
+              className="hidden"
+            />
+
+            {effectivePreview ? (
+              <div className="space-y-2">
+                <div className="relative rounded-xl border border-slate-700 bg-slate-950 p-2 h-28 flex items-center justify-center overflow-hidden">
+                  <img
+                    src={effectivePreview}
+                    alt={selectedElement.type}
+                    style={{ opacity: opacityValue }}
+                    className="max-w-full max-h-full object-contain transition-opacity"
+                  />
+                  {selectedElement.src && (
+                    <button
+                      type="button"
+                      onClick={() => handleChange('src', '')}
+                      title={
+                        orgFallbackSrc
+                          ? 'Clear custom upload & use Company Info default'
+                          : 'Clear uploaded image'
+                      }
+                      className="absolute top-2 right-2 p-1 rounded-lg bg-red-600/80 hover:bg-red-600 text-white shadow"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => elemFileInputRef.current?.click()}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 font-medium flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{selectedElement.src ? 'Replace File' : 'Upload Custom'}</span>
+                  </button>
+                </div>
+
+                {!selectedElement.src && orgFallbackSrc && (
+                  <p className="text-[10px] text-emerald-400/90">
+                    Auto-linked from Company Info profile. Uploading a file overrides it for this template.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => elemFileInputRef.current?.click()}
+                className="w-full py-5 rounded-xl border-2 border-dashed border-slate-700 hover:border-indigo-500/50 bg-slate-800/40 hover:bg-slate-800/60 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Upload className="w-5 h-5 text-indigo-400" />
+                <span className="font-medium text-slate-200">
+                  {isLogo
+                    ? 'Upload Company Logo (PNG)'
+                    : isSig
+                    ? 'Upload Signature Image (PNG)'
+                    : 'Upload Photo / Graphic'}
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Supports transparent PNG, JPG, WEBP
+                </span>
+              </button>
+            )}
+
+            {/* Transparency / Opacity Slider */}
+            <div className="p-3 rounded-xl bg-slate-800/50 border border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-200">Opacity / Transparency</span>
+                <span className="font-mono text-indigo-300">
+                  {Math.round(opacityValue * 100)}% ({transparencyPct}% transparent)
+                </span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.01"
+                value={opacityValue}
+                onChange={(e) => handleChange('opacity', Number(e.target.value))}
+                className="w-full accent-indigo-500"
+              />
+              <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                {[0.25, 0.5, 0.75, 1].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleChange('opacity', preset)}
+                    className={`py-1 rounded-md text-[10px] font-mono border transition-colors ${
+                      Math.abs(opacityValue - preset) < 0.02
+                        ? 'bg-indigo-600 text-white border-indigo-400'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
+                    }`}
+                  >
+                    {Math.round(preset * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {!isSig && (
+              <div>
+                <label className="block text-[10px] text-slate-400 mb-1">
+                  Corner Radius ({selectedElement.borderRadius || 0}px)
+                </label>
+                <input
+                  type="range"
+                  min="0"
+                  max="160"
+                  value={selectedElement.borderRadius || 0}
+                  onChange={(e) => handleChange('borderRadius', Number(e.target.value))}
+                  className="w-full accent-indigo-500"
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
       {/* Photo Frame Properties */}
       {selectedElement.type === 'photo' && (
         <div className="space-y-3 pt-2 border-t border-slate-800">
           <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             Photo Frame Styling
           </label>
+          <div>
+            <label className="block text-[10px] text-slate-400 mb-1">
+              Opacity ({Math.round((selectedElement.opacity ?? 1) * 100)}%)
+            </label>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={selectedElement.opacity ?? 1}
+              onChange={(e) => handleChange('opacity', Number(e.target.value))}
+              className="w-full accent-indigo-500"
+            />
+          </div>
           <div>
             <label className="block text-[10px] text-slate-400 mb-1">
               Corner Radius ({selectedElement.borderRadius || 0}px)

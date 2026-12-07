@@ -933,6 +933,7 @@ export default function DesignerPage() {
             showSafeGuides={showSafeGuides}
             showBleedGuides={showBleedGuides}
             companyName={selectedCompanyName}
+            companyObj={selectedCompanyObj}
           />
         </div>
 
@@ -943,6 +944,7 @@ export default function DesignerPage() {
             onUpdateElement={handleUpdateElement}
             background={currentBackground}
             onUpdateBackground={handleUpdateBackground}
+            companyObj={selectedCompanyObj}
           />
         </div>
       </div>

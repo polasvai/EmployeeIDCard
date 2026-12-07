@@ -15,6 +15,9 @@ import {
   Square,
   Circle,
   Minus,
+  Building2,
+  PenTool,
+  ImagePlus,
 } from 'lucide-react';
 
 export default function LayerPanel({
@@ -31,6 +34,12 @@ export default function LayerPanel({
         return <Type className="w-3.5 h-3.5 text-indigo-400" />;
       case 'photo':
         return <Image className="w-3.5 h-3.5 text-blue-400" />;
+      case 'companyLogo':
+        return <Building2 className="w-3.5 h-3.5 text-cyan-400" />;
+      case 'signature':
+        return <PenTool className="w-3.5 h-3.5 text-rose-400" />;
+      case 'image':
+        return <ImagePlus className="w-3.5 h-3.5 text-teal-400" />;
       case 'qrCode':
         return <QrCode className="w-3.5 h-3.5 text-emerald-400" />;
       case 'barcode':
@@ -48,6 +57,9 @@ export default function LayerPanel({
     if (elem.type === 'dynamicText') return `{{${elem.fieldKey}}}`;
     if (elem.type === 'text') return elem.content || 'Text';
     if (elem.type === 'photo') return 'Photo Frame';
+    if (elem.type === 'companyLogo') return 'Company Logo';
+    if (elem.type === 'signature') return 'Signature';
+    if (elem.type === 'image') return 'Custom Photo';
     if (elem.type === 'qrCode') return `QR (${elem.fieldKey || 'ID'})`;
     if (elem.type === 'barcode') return `Barcode (${elem.fieldKey || 'ID'})`;
     if (elem.type === 'shape') return `Shape: ${elem.shapeType || 'rect'}`;
@@ -118,6 +130,11 @@ export default function LayerPanel({
                 <div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
                   {getIcon(elem)}
                   <span className="truncate font-medium">{getLabel(elem)}</span>
+                  {elem.opacity !== undefined && elem.opacity < 1 && (
+                    <span className="text-[9px] px-1 rounded bg-slate-700/80 text-slate-300 font-mono shrink-0">
+                      {Math.round(elem.opacity * 100)}%
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">

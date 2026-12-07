@@ -8,6 +8,9 @@ import {
   Square,
   Circle,
   Minus,
+  Building2,
+  PenTool,
+  ImagePlus,
 } from 'lucide-react';
 
 const DYNAMIC_FIELD_GROUPS = [
@@ -213,6 +216,57 @@ export default function ElementToolbar({ onAddElement, orientation }) {
       borderRadius: 16,
       borderWidth: 4,
       borderColor: '#94a3b8',
+      opacity: 1,
+      locked: false,
+      visible: true,
+    });
+  };
+
+  const handleAddCompanyLogo = () => {
+    onAddElement({
+      id: `elem-${Date.now()}`,
+      type: 'companyLogo',
+      fieldKey: 'organizationLogoUrl',
+      src: '',
+      x: isLandscape ? 40 : 254,
+      y: isLandscape ? 24 : 30,
+      width: 110,
+      height: 110,
+      borderRadius: 8,
+      opacity: 1,
+      locked: false,
+      visible: true,
+    });
+  };
+
+  const handleAddSignature = () => {
+    onAddElement({
+      id: `elem-${Date.now()}`,
+      type: 'signature',
+      fieldKey: 'signatorySignatureUrl',
+      src: '',
+      x: isLandscape ? 720 : 360,
+      y: isLandscape ? 490 : 860,
+      width: 220,
+      height: 80,
+      borderRadius: 0,
+      opacity: 1,
+      locked: false,
+      visible: true,
+    });
+  };
+
+  const handleAddCustomPhoto = () => {
+    onAddElement({
+      id: `elem-${Date.now()}`,
+      type: 'image',
+      src: '',
+      x: isLandscape ? 380 : 210,
+      y: isLandscape ? 200 : 400,
+      width: 200,
+      height: 200,
+      borderRadius: 8,
+      opacity: 1,
       locked: false,
       visible: true,
     });
@@ -333,9 +387,37 @@ export default function ElementToolbar({ onAddElement, orientation }) {
         <button
           onClick={handleAddPhoto}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Dynamic Cardholder Portrait Frame"
         >
           <Image className="w-3.5 h-3.5 text-blue-400" />
           <span>Photo Frame</span>
+        </button>
+
+        <button
+          onClick={handleAddCompanyLogo}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Add Company Logo with Transparency Control"
+        >
+          <Building2 className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Company Logo</span>
+        </button>
+
+        <button
+          onClick={handleAddSignature}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Add Authorized Signature with Transparency Control"
+        >
+          <PenTool className="w-3.5 h-3.5 text-rose-400" />
+          <span>Signature</span>
+        </button>
+
+        <button
+          onClick={handleAddCustomPhoto}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Add Custom Photo / Seal / Watermark with Transparency Control"
+        >
+          <ImagePlus className="w-3.5 h-3.5 text-teal-400" />
+          <span>Add Photo</span>
         </button>
 
         <button

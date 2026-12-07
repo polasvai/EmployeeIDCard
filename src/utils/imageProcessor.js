@@ -86,7 +86,8 @@ export async function compressImageFile(
   file,
   maxWidth = 300,
   maxHeight = 300,
-  quality = 0.85
+  quality = 0.85,
+  preserveAlpha = false
 ) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -111,17 +112,20 @@ export async function compressImageFile(
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(image, 0, 0, width, height);
 
+        const mimeType =
+          preserveAlpha && file.type !== 'image/jpeg' ? 'image/png' : 'image/jpeg';
+
         canvas.toBlob(
           (blob) => {
             if (!blob) {
               reject(new Error('Compression blob creation failed'));
               return;
             }
-            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            const dataUrl = canvas.toDataURL(mimeType, quality);
             const sizeKb = Math.round((blob.size / 1024) * 10) / 10;
             resolve({ blob, dataUrl, sizeKb, width, height });
           },
-          'image/jpeg',
+          mimeType,
           quality
         );
       } catch (err) {
