@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { exportCardsPdf } from '../../utils/pdfExporter';
+import { syncRecordsToPublicCards } from '../../utils/publicCardSync';
 import {
   X,
   Printer,
@@ -26,7 +27,15 @@ export default function PrintPreviewModal({
   onMarkPrinted,
   onSendToPrint,
 }) {
-  const { isSuperAdmin } = useAuth();
+  const { isSuperAdmin, organization, allOrganizations } = useAuth();
+  const orgDetailsMap = useMemo(() => {
+    const map = {};
+    if (organization?.id) map[organization.id] = organization;
+    (allOrganizations || []).forEach((org) => {
+      if (org?.id) map[org.id] = org;
+    });
+    return map;
+  }, [organization, allOrganizations]);
   const [mode, setMode] = useState('a4'); // 'a4' | 'a3' | 'single'
   const [includeBack, setIncludeBack] = useState(true);
   const [mirrorBack, setMirrorBack] = useState(true);
@@ -63,8 +72,9 @@ export default function PrintPreviewModal({
   const estimatedSheets = Math.ceil(records.length / cardsPerSheet);
 
   // Normal User Action: Send to Print Queue
-  const handleSendToPrintQueue = () => {
+  const handleSendToPrintQueue = async () => {
     try {
+      await syncRecordsToPublicCards(records, orgDetailsMap, organization);
       const recordIds = records.map((r) => r.id);
       if (onSendToPrint) {
         onSendToPrint(recordIds);
@@ -87,12 +97,17 @@ export default function PrintPreviewModal({
       setError(null);
       setSuccessMsg(null);
 
+      // Ensure live verification portal records in /public_cards have latest data & company profile
+      await syncRecordsToPublicCards(records, orgDetailsMap, organization);
+
       const useCompanyDefault = selectedTemplateId === 'company_default';
 
       const result = await exportCardsPdf({
         template: activeTemplate,
         templates,
         orgDefaultsMap,
+        orgDetailsMap,
+        companyName: organization?.name || '',
         useCompanyDefault,
         records:
           useCompanyDefault || selectedTemplateId === 'assigned'

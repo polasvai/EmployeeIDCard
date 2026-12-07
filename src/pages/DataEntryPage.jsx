@@ -31,6 +31,7 @@ import { DEFAULT_TEMPLATES, DEFAULT_TEMPLATE } from '../constants/printSpecs';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import { doc, setDoc, getDoc, getDocs, collection, serverTimestamp } from 'firebase/firestore';
 import { compressImageFile } from '../utils/imageProcessor';
+import { buildPublicCardPayload } from '../utils/publicCardSync';
 
 const INITIAL_FORM = {
   templateId: 'tpl-corporate',
@@ -312,25 +313,16 @@ export default function DataEntryPage() {
           updatedAt: serverTimestamp(),
         });
 
-        // Mirror public verification summary for instant QR code verification
+        // Mirror public verification summary (with full company profile) for instant QR code verification
         try {
           const publicDocRef = doc(db, 'public_cards', recordId);
-          await setDoc(publicDocRef, {
-            id: recordId,
-            idNumber: recordToSave.idNumber || recordId,
-            fullName: recordToSave.fullName || '',
-            nameBangla: recordToSave.nameBangla || '',
-            photoUrl: recordToSave.photoUrl || '',
-            designation: recordToSave.customFields?.designation || '',
-            department: recordToSave.customFields?.department || '',
-            joiningDate: recordToSave.customFields?.joiningDate || '',
-            validThru: recordToSave.customFields?.validThru || '',
-            bloodGroup: recordToSave.customFields?.bloodGroup || '',
-            status: recordToSave.customFields?.status || 'active',
-            orgId: targetOrgId,
-            organizationName: targetOrgObj?.name || currentUser?.displayName || 'ID Card Studio Client',
-            updatedAt: serverTimestamp(),
-          });
+          await setDoc(
+            publicDocRef,
+            buildPublicCardPayload(
+              { ...recordToSave, orgId: targetOrgId },
+              targetOrgObj || { name: currentUser?.displayName || 'ID Card Studio Client' }
+            )
+          );
         } catch (pubErr) {
           console.warn('Could not mirror to public_cards:', pubErr);
         }

@@ -18,9 +18,14 @@ import {
   BadgeCheck,
   Building2,
   Phone,
+  Mail,
+  Globe,
+  MapPin,
+  UserPlus,
 } from 'lucide-react';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import { doc, getDoc, collection, query, where, getDocs } from 'firebase/firestore';
+import { buildVCardPayload } from '../utils/barcodeGenerator';
 
 export default function VerificationPage() {
   const { id: routeId } = useParams();
@@ -107,6 +112,22 @@ export default function VerificationPage() {
     if (searchInput.trim()) {
       fetchCardRecord(searchInput.trim());
     }
+  };
+
+  const handleDownloadVCard = () => {
+    if (!record) return;
+    const vcard = buildVCardPayload(record, record.organizationName || '');
+    const blob = new Blob([vcard], { type: 'text/vcard;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = (record.fullName || record.idNumber || 'contact')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    a.href = url;
+    a.download = `${safeName}.vcf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   // Validity calculation
@@ -339,6 +360,11 @@ export default function VerificationPage() {
                   <p className="text-sm font-semibold text-slate-300">
                     {record.designation || 'Member'}
                   </p>
+                  {record.idNumber && (
+                    <p className="text-xs font-mono text-indigo-300 font-semibold">
+                      ID / Badge No: {record.idNumber}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap gap-2 pt-2 justify-center sm:justify-start">
                     <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
@@ -350,9 +376,126 @@ export default function VerificationPage() {
                         Blood: {record.bloodGroup}
                       </span>
                     )}
+                    {record.phone && (
+                      <a
+                        href={`tel:${record.phone}`}
+                        className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-300 font-mono transition-colors"
+                      >
+                        <Phone className="w-3 h-3" />
+                        {record.phone}
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleDownloadVCard}
+                      className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 font-medium transition-colors"
+                    >
+                      <UserPlus className="w-3 h-3" />
+                      Save Contact
+                    </button>
                   </div>
                 </div>
               </div>
+
+              {/* Issuing Company / Organization Details */}
+              {(record.organizationName ||
+                record.organizationLogoUrl ||
+                record.organizationPhone ||
+                record.organizationEmail ||
+                record.organizationWebsite ||
+                record.organizationAddress) && (
+                <div className="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center gap-3">
+                    {record.organizationLogoUrl ? (
+                      <img
+                        src={record.organizationLogoUrl}
+                        alt={record.organizationName || 'Company Logo'}
+                        className="w-11 h-11 rounded-xl object-contain bg-white/95 p-1 border border-slate-700 shrink-0"
+                        crossOrigin="anonymous"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400 shrink-0">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+                        Issuing Organization / Company
+                      </p>
+                      <h4 className="text-sm font-bold text-slate-100 truncate">
+                        {record.organizationName || 'Verified Organization'}
+                      </h4>
+                      {record.organizationNameBangla && (
+                        <p className="text-xs text-slate-300 font-medium truncate">
+                          {record.organizationNameBangla}
+                        </p>
+                      )}
+                      {record.organizationTagline && (
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {record.organizationTagline}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {(record.organizationPhone ||
+                    record.organizationEmail ||
+                    record.organizationWebsite ||
+                    record.organizationAddress) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-300">
+                      {record.organizationPhone && (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Phone className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <a
+                            href={`tel:${record.organizationPhone}`}
+                            className="hover:text-indigo-300 truncate font-mono"
+                          >
+                            {record.organizationPhone}
+                          </a>
+                        </div>
+                      )}
+                      {record.organizationEmail && (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <a
+                            href={`mailto:${record.organizationEmail}`}
+                            className="hover:text-indigo-300 truncate"
+                          >
+                            {record.organizationEmail}
+                          </a>
+                        </div>
+                      )}
+                      {record.organizationWebsite && (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <a
+                            href={
+                              record.organizationWebsite.startsWith('http://') ||
+                              record.organizationWebsite.startsWith('https://')
+                                ? record.organizationWebsite
+                                : `https://${record.organizationWebsite}`
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                            className="hover:text-indigo-300 truncate inline-flex items-center gap-1"
+                          >
+                            <span className="truncate">{record.organizationWebsite}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        </div>
+                      )}
+                      {record.organizationAddress && (
+                        <div className="flex items-start gap-1.5 sm:col-span-2 min-w-0">
+                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                          <span className="text-slate-300 break-words">
+                            {record.organizationAddress}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Validity & Verification Metas */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">

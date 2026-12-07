@@ -518,6 +518,74 @@ export default function DesignerPage() {
   const currentBackground =
     currentSide === 'front' ? activeTemplate.frontBackground : activeTemplate.backBackground;
 
+  // Keyboard adjustment for the currently selected canvas element
+  useEffect(() => {
+    if (!selectedId || isNewModalOpen) return;
+
+    const handleKeyDown = (e) => {
+      const tag = e.target?.tagName?.toUpperCase();
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        e.target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setSelectedId(null);
+        return;
+      }
+
+      const targetElem = activeElements.find((el) => el.id === selectedId);
+      if (!targetElem) return;
+
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (targetElem.locked) return;
+        e.preventDefault();
+        handleDeleteElement(targetElem.id);
+        return;
+      }
+
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+
+      if (targetElem.locked) {
+        return;
+      }
+
+      const step = e.shiftKey ? 10 : 1;
+
+      if (e.altKey) {
+        // Resize Width / Height via Alt + Arrow keys
+        let nextW = Math.round(targetElem.width || 100);
+        let nextH = Math.round(targetElem.height || 100);
+        if (e.key === 'ArrowRight') nextW += step;
+        if (e.key === 'ArrowLeft') nextW = Math.max(10, nextW - step);
+        if (e.key === 'ArrowDown') nextH += step;
+        if (e.key === 'ArrowUp') nextH = Math.max(2, nextH - step);
+        handleUpdateElement({ ...targetElem, width: nextW, height: nextH });
+      } else {
+        // Move X / Y via Arrow keys
+        let nextX = Math.round(targetElem.x || 0);
+        let nextY = Math.round(targetElem.y || 0);
+        if (e.key === 'ArrowRight') nextX += step;
+        if (e.key === 'ArrowLeft') nextX -= step;
+        if (e.key === 'ArrowDown') nextY += step;
+        if (e.key === 'ArrowUp') nextY -= step;
+        handleUpdateElement({ ...targetElem, x: nextX, y: nextY });
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedId, activeElements, isNewModalOpen, activeTemplate.id, currentSide]);
+
   if (!isSuperAdmin && organization?.designerEnabled === false) {
     return (
       <div className="h-[calc(100vh-4rem)] bg-slate-950 flex items-center justify-center p-6">
@@ -864,6 +932,7 @@ export default function DesignerPage() {
             onUpdateElement={handleUpdateElement}
             showSafeGuides={showSafeGuides}
             showBleedGuides={showBleedGuides}
+            companyName={selectedCompanyName}
           />
         </div>
 

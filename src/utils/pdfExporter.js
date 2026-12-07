@@ -1,6 +1,10 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import { CR80, A4, A3, MM_TO_PT } from '../constants/printSpecs';
-import { generateQrCodeDataUrl, generateBarcodeDataUrl } from './barcodeGenerator';
+import {
+  generateQrCodeDataUrl,
+  generateBarcodeDataUrl,
+  buildQrPayload,
+} from './barcodeGenerator';
 import { createImage } from './imageProcessor';
 
 /**
@@ -26,7 +30,7 @@ export function resolveFieldToken(templateText, record) {
  * @param {object} record - The person's data record
  * @returns {Promise<string>} PNG Data URL
  */
-export async function renderCardSideToCanvas(template, side, record) {
+export async function renderCardSideToCanvas(template, side, record, options = {}) {
   const isLandscape = template.orientation !== 'portrait';
   const width = isLandscape ? CR80.landscape.widthPx : CR80.portrait.widthPx;
   const height = isLandscape ? CR80.landscape.heightPx : CR80.portrait.heightPx;
@@ -198,24 +202,12 @@ export async function renderCardSideToCanvas(template, side, record) {
       }
 
       case 'qrCode': {
-        let payload = String(
-          record[elem.fieldKey] ??
-          (record.customFields && record.customFields[elem.fieldKey]) ??
-          record.idNumber ??
-          record.id ??
-          'ID-SAMPLE'
-        );
-        // If not already a full URL, point to the online verification portal
-        if (!payload.startsWith('http://') && !payload.startsWith('https://')) {
-          const cardId = record.idNumber || record.id || payload;
-          const origin = typeof window !== 'undefined' && window.location?.origin
-            ? window.location.origin
-            : 'https://employee.idcard.bd';
-          payload = `${origin}/verify/${encodeURIComponent(cardId)}`;
-        }
+        const companyName =
+          options.companyName || record.organizationName || record.orgName || '';
+        const payload = buildQrPayload(elem, record, { companyName });
         try {
           const qrDataUrl = await generateQrCodeDataUrl(payload, {
-            width: elemW,
+            width: Math.max(elemW, 240),
             margin: 1,
             darkColor: elem.darkColor || '#000000',
             lightColor: elem.lightColor || '#ffffff',
@@ -321,6 +313,8 @@ export async function exportCardsPdf({
   templates = [],
   templatesMap = {},
   orgDefaultsMap = {},
+  orgDetailsMap = {},
+  companyName = '',
   useCompanyDefault = false,
   records,
   mode = 'a4',
@@ -380,14 +374,24 @@ export async function exportCardsPdf({
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
     const recTemplate = getRecordTemplate(record);
+    const resolvedCompanyName =
+      (record.orgId && orgDetailsMap[record.orgId]?.name) ||
+      record.organizationName ||
+      record.orgName ||
+      companyName ||
+      '';
 
     reportProgress(`Rendering front: ${record.fullName || `Card ${i + 1}`}`);
-    const frontDataUrl = await renderCardSideToCanvas(recTemplate, 'front', record);
+    const frontDataUrl = await renderCardSideToCanvas(recTemplate, 'front', record, {
+      companyName: resolvedCompanyName,
+    });
 
     let backDataUrl = null;
     if (includeBack) {
       reportProgress(`Rendering back: ${record.fullName || `Card ${i + 1}`}`);
-      backDataUrl = await renderCardSideToCanvas(recTemplate, 'back', record);
+      backDataUrl = await renderCardSideToCanvas(recTemplate, 'back', record, {
+        companyName: resolvedCompanyName,
+      });
     }
 
     renderedCards.push({ record, template: recTemplate, frontDataUrl, backDataUrl });

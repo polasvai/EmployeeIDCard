@@ -10,10 +10,14 @@ import {
   Group,
 } from 'react-konva';
 import { CR80 } from '../../constants/printSpecs';
-import { generateQrCodeDataUrl, generateBarcodeDataUrl } from '../../utils/barcodeGenerator';
+import {
+  generateQrCodeDataUrl,
+  generateBarcodeDataUrl,
+  buildQrPayload,
+} from '../../utils/barcodeGenerator';
 
 // Helper component for handling image elements on Konva canvas
-function CanvasImageElement({ elem, isSelected, onSelect, onChange }) {
+function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName }) {
   const [imageObj, setImageObj] = useState(null);
   const shapeRef = useRef(null);
 
@@ -23,9 +27,21 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange }) {
     img.crossOrigin = 'Anonymous';
 
     if (elem.type === 'qrCode') {
-      generateQrCodeDataUrl(elem.fallback || 'SAMPLE-1001', {
+      const sampleRecord = {
+        id: 'sample-1001',
+        idNumber: elem.fallback || 'EMP-1001',
+        fullName: 'Sample Employee',
+        phone: '+880 1700-000000',
+        designation: 'Senior Officer',
+        organizationName: companyName || 'ID Card Studio',
+      };
+      const qrText = buildQrPayload(elem, sampleRecord, {
+        companyName: companyName || 'ID Card Studio',
+      });
+      generateQrCodeDataUrl(qrText, {
         width: elem.width || 150,
         darkColor: elem.darkColor || '#000000',
+        lightColor: elem.lightColor || '#ffffff',
       }).then((url) => {
         if (active && url) img.src = url;
       });
@@ -51,7 +67,19 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange }) {
     return () => {
       active = false;
     };
-  }, [elem.type, elem.fallback, elem.src, elem.width, elem.height, elem.darkColor, elem.lineColor]);
+  }, [
+    elem.type,
+    elem.qrMode,
+    elem.fieldKey,
+    elem.fallback,
+    elem.src,
+    elem.width,
+    elem.height,
+    elem.darkColor,
+    elem.lightColor,
+    elem.lineColor,
+    companyName,
+  ]);
 
   return (
     <Group
@@ -164,6 +192,7 @@ export default function CardCanvas({
   onUpdateElement,
   showSafeGuides = true,
   showBleedGuides = true,
+  companyName = '',
 }) {
   const containerRef = useRef(null);
   const transformerRef = useRef(null);
@@ -234,6 +263,20 @@ export default function CardCanvas({
         <span>{Math.round(scale * 100)}% View</span>
       </div>
 
+      {/* Keyboard Nudge Pill */}
+      {selectedId && (
+        <div className="hidden sm:flex absolute bottom-4 left-4 z-10 items-center gap-2 text-[11px] bg-slate-900/85 backdrop-blur px-3 py-1.5 rounded-lg border border-indigo-500/30 text-slate-300 pointer-events-none shadow-lg">
+          <span className="font-semibold text-indigo-400">Keyboard:</span>
+          <span>Arrows move 1px</span>
+          <span>•</span>
+          <span>Shift+Arrows 10px</span>
+          <span>•</span>
+          <span>Alt+Arrows resize</span>
+          <span>•</span>
+          <span>Del remove</span>
+        </div>
+      )}
+
       <div
         className="rounded-2xl shadow-2xl overflow-hidden ring-1 ring-slate-800/80 shadow-black/80 transition-transform"
         style={{
@@ -281,6 +324,7 @@ export default function CardCanvas({
                     isSelected={isSelected}
                     onSelect={() => onSelectId(elem.id)}
                     onChange={onUpdateElement}
+                    companyName={companyName}
                   />
                 );
               }

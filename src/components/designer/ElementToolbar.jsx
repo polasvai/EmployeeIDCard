@@ -71,9 +71,13 @@ const DYNAMIC_FIELD_GROUPS = [
 export default function ElementToolbar({ onAddElement, orientation }) {
   const isLandscape = orientation !== 'portrait';
   const [dynamicOpen, setDynamicOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 120, left: 16, maxHeight: 420 });
+  const [qrMenuPos, setQrMenuPos] = useState({ top: 120, left: 16 });
   const btnRef = useRef(null);
   const menuRef = useRef(null);
+  const qrBtnRef = useRef(null);
+  const qrMenuRef = useRef(null);
 
   useEffect(() => {
     if (!dynamicOpen) return;
@@ -116,6 +120,45 @@ export default function ElementToolbar({ onAddElement, orientation }) {
       document.removeEventListener('touchstart', handleClickOutside);
     };
   }, [dynamicOpen]);
+
+  useEffect(() => {
+    if (!qrOpen) return;
+
+    const updateQrPos = () => {
+      if (qrBtnRef.current) {
+        const rect = qrBtnRef.current.getBoundingClientRect();
+        const menuWidth = 272;
+        const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+        setQrMenuPos({
+          top: rect.bottom + 6,
+          left: Math.min(Math.max(8, rect.left), maxLeft),
+        });
+      }
+    };
+
+    updateQrPos();
+
+    const handleClickOutside = (e) => {
+      if (
+        qrMenuRef.current &&
+        !qrMenuRef.current.contains(e.target) &&
+        qrBtnRef.current &&
+        !qrBtnRef.current.contains(e.target)
+      ) {
+        setQrOpen(false);
+      }
+    };
+
+    window.addEventListener('resize', updateQrPos);
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+
+    return () => {
+      window.removeEventListener('resize', updateQrPos);
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [qrOpen]);
 
   const handleAddText = () => {
     onAddElement({
@@ -175,10 +218,12 @@ export default function ElementToolbar({ onAddElement, orientation }) {
     });
   };
 
-  const handleAddQr = () => {
+  const handleAddQr = (qrMode = 'verify') => {
+    setQrOpen(false);
     onAddElement({
       id: `elem-${Date.now()}`,
       type: 'qrCode',
+      qrMode,
       fieldKey: 'idNumber',
       x: isLandscape ? 780 : 230,
       y: isLandscape ? 380 : 700,
@@ -294,11 +339,20 @@ export default function ElementToolbar({ onAddElement, orientation }) {
         </button>
 
         <button
-          onClick={handleAddQr}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          ref={qrBtnRef}
+          type="button"
+          onClick={() => {
+            setDynamicOpen(false);
+            setQrOpen((v) => !v);
+          }}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-colors shrink-0 ${
+            qrOpen
+              ? 'bg-emerald-600 text-white border-emerald-400 shadow-lg shadow-emerald-600/30'
+              : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+          }`}
         >
           <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-          <span>QR Code</span>
+          <span>QR Code &#9662;</span>
         </button>
 
         <button
@@ -339,6 +393,48 @@ export default function ElementToolbar({ onAddElement, orientation }) {
           <span>Line</span>
         </button>
       </div>
+
+      {/* QR Code Type Selector Dropdown */}
+      {qrOpen && (
+        <div
+          ref={qrMenuRef}
+          style={{
+            top: `${qrMenuPos.top}px`,
+            left: `${qrMenuPos.left}px`,
+          }}
+          className="fixed w-[272px] flex flex-col bg-slate-800 border border-slate-600 rounded-xl shadow-2xl py-2 z-[9999] divide-y divide-slate-700/60 text-xs"
+        >
+          <span className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+            Select QR Code Type
+          </span>
+          <button
+            type="button"
+            onClick={() => handleAddQr('verify')}
+            className="w-full text-left px-3 py-2 hover:bg-slate-700 transition-colors space-y-0.5"
+          >
+            <div className="font-semibold text-emerald-300 flex items-center gap-1.5">
+              <QrCode className="w-3.5 h-3.5 shrink-0" />
+              <span>Live ID Verification QR</span>
+            </div>
+            <p className="text-[11px] text-slate-400 whitespace-normal leading-snug">
+              Opens live website verification with ID validity &amp; company profile.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAddQr('vcard')}
+            className="w-full text-left px-3 py-2 hover:bg-slate-700 transition-colors space-y-0.5"
+          >
+            <div className="font-semibold text-indigo-300 flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>vCard Contact QR (Save Number)</span>
+            </div>
+            <p className="text-[11px] text-slate-400 whitespace-normal leading-snug">
+              Encodes Name, Phone Number, Designation &amp; Company so phones prompt to save contact.
+            </p>
+          </button>
+        </div>
+      )}
 
       {/* Strictly Vertical Up-Down Dropdown Rendered Outside overflow-x-auto */}
       {dynamicOpen && (

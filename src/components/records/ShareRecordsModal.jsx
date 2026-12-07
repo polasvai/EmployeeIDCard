@@ -20,6 +20,7 @@ import {
   arrayUnion,
   serverTimestamp,
 } from 'firebase/firestore';
+import { buildPublicCardPayload } from '../../utils/publicCardSync';
 
 export default function ShareRecordsModal({
   isOpen,
@@ -354,24 +355,11 @@ export default function ShareRecordsModal({
 
             batch.set(newDocRef, payload);
 
-            // Mirror to public_cards for QR verification
+            // Mirror to public_cards for QR verification (with target organization details)
+            const targetOrgObj =
+              allOrganizations.find((o) => o.id === targetOrgId) || { name: targetName };
             const publicRef = doc(db, 'public_cards', newDocRef.id);
-            batch.set(publicRef, {
-              id: newDocRef.id,
-              idNumber: rec.idNumber || newDocRef.id,
-              fullName: rec.fullName || '',
-              nameBangla: rec.nameBangla || rec.customFields?.nameBangla || '',
-              photoUrl: rec.photoUrl || '',
-              designation: rec.customFields?.designation || rec.designation || '',
-              department: rec.customFields?.department || rec.department || '',
-              joiningDate: rec.customFields?.joiningDate || rec.joiningDate || '',
-              validThru: rec.customFields?.validThru || rec.validThru || '',
-              bloodGroup: rec.customFields?.bloodGroup || rec.bloodGroup || '',
-              status: rec.customFields?.status || rec.status || 'active',
-              orgId: targetOrgId,
-              organizationName: targetName,
-              updatedAt: serverTimestamp(),
-            });
+            batch.set(publicRef, buildPublicCardPayload(payload, targetOrgObj), { merge: true });
 
             // If Move mode: delete from source org
             if (shareMode === 'move' && oldId && (oldOrgId || sourceOrgId)) {

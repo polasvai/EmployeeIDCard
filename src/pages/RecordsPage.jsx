@@ -21,6 +21,7 @@ import {
   where,
   serverTimestamp,
 } from 'firebase/firestore';
+import { syncRecordToPublicCard } from '../utils/publicCardSync';
 import {
   Upload,
   Printer,
@@ -469,6 +470,9 @@ export default function RecordsPage() {
         const targetOrg = activeCropRecord.orgId || currentUser.uid;
         const docRef = doc(db, 'organizations', targetOrg, 'records', activeCropRecord.id);
         await setDoc(docRef, { photoUrl }, { merge: true });
+        const orgObj =
+          companyOptions.find((o) => o.id === targetOrg) || organization || {};
+        await syncRecordToPublicCard({ ...activeCropRecord, photoUrl, orgId: targetOrg }, orgObj);
       } catch (e) {
         console.error('Error updating record photo in firestore:', e);
       }
@@ -600,6 +604,10 @@ export default function RecordsPage() {
           ...newRecord,
           createdAt: serverTimestamp(),
         });
+        await syncRecordToPublicCard(
+          { ...newRecord, orgId: currentUser.uid },
+          organization || {}
+        );
       } catch (e) {
         console.error('Failed to write single record to firestore:', e);
       }

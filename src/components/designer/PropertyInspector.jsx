@@ -10,6 +10,7 @@ import {
   Upload,
   Image as ImageIcon,
   Trash2,
+  QrCode,
 } from 'lucide-react';
 import { compressImageFile } from '../../utils/imageProcessor';
 
@@ -305,8 +306,8 @@ export default function PropertyInspector({
 
       {/* Dynamic Field Key Binding */}
       {(selectedElement.type === 'dynamicText' ||
-        selectedElement.type === 'qrCode' ||
-        selectedElement.type === 'barcode') && (
+        selectedElement.type === 'barcode' ||
+        (selectedElement.type === 'qrCode' && (selectedElement.qrMode || 'verify') === 'verify')) && (
         <div className="space-y-1.5 pt-2 border-t border-slate-800">
           <label className="block text-[11px] font-semibold text-indigo-400 uppercase tracking-wider">
             Data Binding Key
@@ -321,6 +322,87 @@ export default function PropertyInspector({
           <p className="text-[10px] text-slate-400">
             Automatically populated from CSV roster or Firestore record.
           </p>
+        </div>
+      )}
+
+      {/* QR Code Settings */}
+      {selectedElement.type === 'qrCode' && (
+        <div className="space-y-3 pt-2 border-t border-slate-800">
+          <label className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400 uppercase tracking-wider">
+            <QrCode className="w-3.5 h-3.5" />
+            <span>QR Code Mode &amp; Styling</span>
+          </label>
+
+          <div className="space-y-1.5">
+            <label className="block text-[10px] text-slate-400">QR Type</label>
+            <select
+              value={selectedElement.qrMode === 'vcard' ? 'vcard' : 'verify'}
+              onChange={(e) => handleChange('qrMode', e.target.value)}
+              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-indigo-500"
+            >
+              <option value="verify">Live Verification URL (Website + Company Data)</option>
+              <option value="vcard">vCard Contact QR (Save Name, Phone, Title, Company)</option>
+            </select>
+          </div>
+
+          {(selectedElement.qrMode || 'verify') === 'vcard' ? (
+            <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-[11px] text-indigo-200 space-y-1">
+              <p className="font-semibold text-indigo-300">Auto-Mapped Contact Fields (vCard 3.0)</p>
+              <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-slate-300">
+                <li>Name: <code className="text-indigo-300">fullName</code></li>
+                <li>Phone: <code className="text-indigo-300">phone / mobile</code></li>
+                <li>Designation: <code className="text-indigo-300">designation</code></li>
+                <li>Company Name: active organization name</li>
+              </ul>
+              <p className="text-[10px] text-slate-400 pt-0.5">
+                Scanning opens the phone&apos;s Add Contact / Save Number prompt automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-200 space-y-1">
+              <p className="font-semibold text-emerald-300">Live Portal Verification</p>
+              <p className="text-[10px] text-slate-300 leading-relaxed">
+                Scans directly to <span className="font-mono text-emerald-300">/verify/&lt;recordId&gt;</span> showing active card status, photo, expiry &amp; full issuing company details.
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">Foreground Color</label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  value={selectedElement.darkColor || '#000000'}
+                  onChange={(e) => handleChange('darkColor', e.target.value)}
+                  className="w-8 h-7 rounded border border-slate-700 bg-slate-800 cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={selectedElement.darkColor || '#000000'}
+                  onChange={(e) => handleChange('darkColor', e.target.value)}
+                  className="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] text-slate-400 mb-1">Background Color</label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  value={selectedElement.lightColor || '#ffffff'}
+                  onChange={(e) => handleChange('lightColor', e.target.value)}
+                  className="w-8 h-7 rounded border border-slate-700 bg-slate-800 cursor-pointer"
+                />
+                <input
+                  type="text"
+                  value={selectedElement.lightColor || '#ffffff'}
+                  onChange={(e) => handleChange('lightColor', e.target.value)}
+                  className="w-full bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-slate-200 font-mono text-[10px]"
+                />
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -542,6 +624,15 @@ export default function PropertyInspector({
           )}
         </div>
       )}
+
+      {/* Keyboard Controls Hint */}
+      <div className="pt-3 border-t border-slate-800 text-[10px] text-slate-400 space-y-1">
+        <p className="font-semibold text-slate-300 uppercase tracking-wider">Keyboard Shortcuts</p>
+        <p>&bull; <span className="font-mono text-slate-200">Arrows</span>: Move 1px</p>
+        <p>&bull; <span className="font-mono text-slate-200">Shift + Arrows</span>: Move 10px</p>
+        <p>&bull; <span className="font-mono text-slate-200">Alt + Arrows</span>: Resize W/H</p>
+        <p>&bull; <span className="font-mono text-slate-200">Del / Esc</span>: Remove / Deselect</p>
+      </div>
     </div>
   );
 }

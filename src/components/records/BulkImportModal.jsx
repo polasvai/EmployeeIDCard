@@ -4,6 +4,8 @@ import { parseSpreadsheet } from '../../utils/csvParser';
 import { X, Upload, CheckCircle2, AlertCircle, FileSpreadsheet, Download } from 'lucide-react';
 import { db, isFirebaseConfigured } from '../../config/firebase';
 import { writeBatch, doc, collection, serverTimestamp } from 'firebase/firestore';
+import { useAuth } from '../../contexts/AuthContext';
+import { buildPublicCardPayload } from '../../utils/publicCardSync';
 
 const STANDARD_FIELDS = [
   { key: 'fullName', label: 'Full Name (English) *', required: true },
@@ -43,6 +45,9 @@ export default function BulkImportModal({
   templateId,
   onImportComplete,
 }) {
+  const { organization, allOrganizations, currentUser } = useAuth();
+  const targetOrgObj =
+    (allOrganizations || []).find((o) => o.id === orgId) || organization || {};
   const [file, setFile] = useState(null);
   const [headers, setHeaders] = useState([]);
   const [parsedRows, setParsedRows] = useState([]);
@@ -171,6 +176,9 @@ export default function BulkImportModal({
         return {
           id: `rec-${Date.now()}-${index}`,
           templateId: templateId || 'tpl-corporate',
+          orgId: orgId || '',
+          orgName: targetOrgObj?.name || '',
+          createdBy: currentUser?.email || '',
           fullName,
           nameBangla: customFields.nameBangla || '',
           idNumber,
@@ -186,10 +194,10 @@ export default function BulkImportModal({
         throw new Error('No valid rows with names found in file.');
       }
 
-      // If Firebase Firestore is active: Execute batched writes (<= 450 per batch)
+      // If Firebase Firestore is active: Execute batched writes (<= 200 records * 2 writes = 400 ops per batch)
       if (isFirebaseConfigured && db && orgId) {
         const recordsCol = collection(db, 'organizations', orgId, 'records');
-        const BATCH_SIZE = 400; // Under the 500 Firestore operation limit
+        const BATCH_SIZE = 200; // 2 writes per record (records + public_cards) <= 400 < 500 limit
         const totalBatches = Math.ceil(recordsToInsert.length / BATCH_SIZE);
 
         for (let b = 0; b < totalBatches; b++) {
@@ -205,6 +213,11 @@ export default function BulkImportModal({
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            batch.set(
+              doc(db, 'public_cards', docRef.id),
+              buildPublicCardPayload(rec, targetOrgObj),
+              { merge: true }
+            );
           });
 
           setImportProgress(`Committing batch ${b + 1} of ${totalBatches}...`);
