@@ -347,7 +347,7 @@ export default function RecordTable({
 
       {/* Table */}
       <div className="overflow-x-auto">
-        <table className={`w-full text-left text-xs ${showOrganization ? 'min-w-[980px]' : 'min-w-[700px]'}`}>
+        <table className={`w-full text-left text-xs ${showOrganization ? 'min-w-[820px]' : 'min-w-[700px]'}`}>
           <thead className="bg-slate-800/60 text-slate-400 font-semibold uppercase tracking-wider text-[11px] border-b border-slate-800">
             <tr>
               <th className="p-3 w-10 text-center">
@@ -394,29 +394,13 @@ export default function RecordTable({
                 Print Status {renderSortIcon('printStatus')}
               </th>
               {showOrganization && (
-                <>
-                  <th
-                    onClick={() => handleSort('created')}
-                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
-                    title="Sort by Creator / Created Date"
-                  >
-                    Created {renderSortIcon('created')}
-                  </th>
-                  <th
-                    onClick={() => handleSort('shared')}
-                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
-                    title="Sort by Shared User"
-                  >
-                    Shared {renderSortIcon('shared')}
-                  </th>
-                  <th
-                    onClick={() => handleSort('sharedType')}
-                    className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
-                    title="Sort by Shared Type"
-                  >
-                    Shared Type {renderSortIcon('sharedType')}
-                  </th>
-                </>
+                <th
+                  onClick={() => handleSort('created')}
+                  className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                  title="Sort by Creator / Shared Info"
+                >
+                  Created / Shared {renderSortIcon('created')}
+                </th>
               )}
               <th className="p-3 text-right">Actions</th>
             </tr>
@@ -424,7 +408,7 @@ export default function RecordTable({
           <tbody className="divide-y divide-slate-800/80 text-slate-200">
             {sortedFiltered.length === 0 ? (
               <tr>
-                <td colSpan={showOrganization ? 10 : 7} className="p-12 text-center text-slate-400">
+                <td colSpan={showOrganization ? 8 : 7} className="p-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
                     <User className="w-8 h-8 text-slate-600" />
                     <p className="font-medium">No records match your search or filter.</p>
@@ -589,59 +573,60 @@ export default function RecordTable({
                     {/* Print Status */}
                     <td className="p-3">{renderStatusBadge(record.printStatus)}</td>
 
-                    {/* Super Admin Only Columns: Created, Shared, Shared Type */}
+                    {/* Super Admin Only Combined Column: Created / Shared / Shared Type (3 lines) */}
                     {showOrganization && (
-                      <>
-                        {/* Created */}
-                        <td className="p-3">
-                          <div className="space-y-0.5 max-w-[170px]">
-                            <p className="text-[11px] font-medium text-slate-200 truncate font-mono" title={record.createdByEmail || record.createdBy || record.orgName}>
+                      <td className="p-3 align-top">
+                        <div className="flex flex-col gap-1 max-w-[210px] text-[11px] leading-tight">
+                          {/* Line 1: Created */}
+                          <div
+                            className="flex items-center gap-1 min-w-0"
+                            title={`${record.createdByEmail || record.createdBy || record.orgName || '—'}${
+                              formatShortDate(record.createdAt) ? ` (${formatShortDate(record.createdAt)})` : ''
+                            }`}
+                          >
+                            <span className="text-[10px] text-slate-500 shrink-0">Created:</span>
+                            <span className="font-medium text-slate-200 truncate font-mono">
                               {record.createdByEmail || record.createdBy || record.orgName || '—'}
-                            </p>
-                            {formatShortDate(record.createdAt) && (
-                              <p className="text-[10px] text-slate-500 font-mono">
-                                {formatShortDate(record.createdAt)}
-                              </p>
-                            )}
+                            </span>
                           </div>
-                        </td>
 
-                        {/* Shared */}
-                        <td className="p-3">
-                          <div className="max-w-[180px]">
+                          {/* Line 2: Shared */}
+                          <div
+                            className="flex items-center gap-1 min-w-0"
+                            title={record.sharedSummary || '—'}
+                          >
+                            <span className="text-[10px] text-slate-500 shrink-0">Shared:</span>
                             {record.sharedSummary && record.sharedSummary !== '—' ? (
-                              <p
-                                className="text-[11px] text-indigo-300 font-mono truncate"
-                                title={record.sharedSummary}
-                              >
+                              <span className="text-indigo-300 font-mono truncate">
                                 {record.sharedSummary}
-                              </p>
+                              </span>
                             ) : (
                               <span className="text-slate-500">—</span>
                             )}
                           </div>
-                        </td>
 
-                        {/* Shared Type */}
-                        <td className="p-3">
-                          {record.sharedType === 'Live Share' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold whitespace-nowrap">
-                              <Link2 className="w-2.5 h-2.5" />
-                              Live Share
-                            </span>
-                          ) : record.sharedType === 'Copied' ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold whitespace-nowrap">
-                              Copied
-                            </span>
-                          ) : record.sharedType === 'Transferred' ? (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold whitespace-nowrap">
-                              Transferred
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-500">None</span>
-                          )}
-                        </td>
-                      </>
+                          {/* Line 3: Shared Type */}
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-500 shrink-0">Type:</span>
+                            {record.sharedType === 'Live Share' ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-semibold whitespace-nowrap">
+                                <Link2 className="w-2.5 h-2.5" />
+                                Live Share
+                              </span>
+                            ) : record.sharedType === 'Copied' ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold whitespace-nowrap">
+                                Copied
+                              </span>
+                            ) : record.sharedType === 'Transferred' ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold whitespace-nowrap">
+                                Transferred
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-slate-500">None</span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
                     )}
 
                     {/* Actions */}
