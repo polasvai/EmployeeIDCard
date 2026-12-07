@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import RecordTable from '../components/records/RecordTable';
+import RecordViewModal from '../components/records/RecordViewModal';
 import BulkImportModal from '../components/records/BulkImportModal';
 import PhotoCropModal from '../components/records/PhotoCropModal';
 import PrintPreviewModal from '../components/print/PrintPreviewModal';
@@ -47,6 +48,7 @@ export default function RecordsPage() {
   const [isCropOpen, setIsCropOpen] = useState(false);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [activeCropRecord, setActiveCropRecord] = useState(null);
+  const [viewRecord, setViewRecord] = useState(null);
   const [printTargetIds, setPrintTargetIds] = useState([]);
   const [toast, setToast] = useState(null);
 
@@ -418,8 +420,18 @@ export default function RecordsPage() {
         onOpenCropModal={handleOpenCrop}
         onOpenAddModal={() => navigate('/entry')}
         onEditRecord={(record) => navigate(`/entry?id=${record.id}`)}
+        onViewRecord={(record) => setViewRecord(record)}
         onOpenPrintModal={handleOpenPrint}
         onSendToPrint={handleSendToPrint}
+      />
+
+      {/* Full Record View Modal */}
+      <RecordViewModal
+        isOpen={!!viewRecord}
+        onClose={() => setViewRecord(null)}
+        record={viewRecord}
+        onEdit={(record) => navigate(`/entry?id=${record.id}`)}
+        onPrint={handleOpenPrint}
       />
 
       {/* CSV / Excel Bulk Import Modal */}

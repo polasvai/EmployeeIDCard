@@ -12,6 +12,7 @@ import {
   RotateCw,
   Truck,
   Send,
+  Eye,
 } from 'lucide-react';
 
 export default function RecordTable({
@@ -24,6 +25,7 @@ export default function RecordTable({
   onOpenAddModal,
   onOpenPrintModal,
   onEditRecord,
+  onViewRecord,
   onSendToPrint,
 }) {
   const [searchTerm, setSearchTerm] = useState('');
@@ -335,6 +337,13 @@ export default function RecordTable({
                     {/* Actions */}
                     <td className="p-3 text-right">
                       <div className="flex items-center justify-end gap-1">
+                        <button
+                          onClick={() => (onViewRecord ? onViewRecord(record) : null)}
+                          title="View Full Record Details"
+                          className="p-1.5 text-slate-400 hover:text-sky-400 hover:bg-slate-800 rounded-lg"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
                         <button
                           onClick={() => onEditRecord ? onEditRecord(record) : null}
                           title="Edit Full Data Record"
