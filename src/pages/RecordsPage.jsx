@@ -386,6 +386,43 @@ export default function RecordsPage() {
     }
   };
 
+  const handleUpdateIdNumber = async (record, newIdNumber) => {
+    const trimmed = String(newIdNumber || '').trim();
+    if (!trimmed) {
+      showToast('ID / Badge Number cannot be empty.', 'error');
+      return;
+    }
+
+    const updated = records.map((r) =>
+      r.id === record.id && (r.orgId || currentUser?.uid) === (record.orgId || currentUser?.uid)
+        ? { ...r, idNumber: trimmed, updatedAt: new Date().toISOString() }
+        : r
+    );
+    saveRecordsState(updated);
+
+    if (isFirebaseConfigured && db && currentUser?.uid) {
+      try {
+        const targetOrg = record.orgId || currentUser.uid;
+        await setDoc(
+          doc(db, 'organizations', targetOrg, 'records', record.id),
+          { idNumber: trimmed, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+        await setDoc(
+          doc(db, 'public_cards', record.id),
+          { idNumber: trimmed, updatedAt: serverTimestamp() },
+          { merge: true }
+        ).catch(() => {});
+      } catch (err) {
+        console.warn('Firestore ID number update error:', err);
+        showToast('Updated locally, but Firestore sync encountered an error.', 'error');
+        return;
+      }
+    }
+
+    showToast(`Updated ID / Badge Number to "${trimmed}".`);
+  };
+
   const handleAddSingleRecord = async (e) => {
     e.preventDefault();
     if (!newRecordForm.fullName || !newRecordForm.idNumber) {
@@ -655,6 +692,7 @@ export default function RecordsPage() {
         onViewRecord={(record) => setViewRecord(record)}
         onOpenPrintModal={handleOpenPrint}
         onSendToPrint={handleSendToPrint}
+        onUpdateIdNumber={handleUpdateIdNumber}
         showOrganization={isSuperAdmin}
       />
 

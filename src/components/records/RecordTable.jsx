@@ -14,6 +14,11 @@ import {
   Send,
   Eye,
   Building2,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  X,
 } from 'lucide-react';
 
 export default function RecordTable({
@@ -28,10 +33,65 @@ export default function RecordTable({
   onEditRecord,
   onViewRecord,
   onSendToPrint,
+  onUpdateIdNumber,
   showOrganization = false,
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+  const [editingIdKey, setEditingIdKey] = useState(null);
+  const [editingIdValue, setEditingIdValue] = useState('');
+  const [savingIdKey, setSavingIdKey] = useState(null);
+
+  const handleSort = (key) => {
+    setSortConfig((prev) => {
+      if (prev.key !== key) return { key, direction: 'asc' };
+      if (prev.direction === 'asc') return { key, direction: 'desc' };
+      return { key: null, direction: 'asc' };
+    });
+  };
+
+  const renderSortIcon = (key) => {
+    if (sortConfig.key !== key) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-500 inline ml-1 opacity-70" />;
+    }
+    return sortConfig.direction === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-indigo-400 inline ml-1" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-indigo-400 inline ml-1" />
+    );
+  };
+
+  const getRowKey = (rec) => `${rec.orgId || 'local'}:${rec.id}`;
+
+  const startEditId = (record) => {
+    setEditingIdKey(getRowKey(record));
+    setEditingIdValue(record.idNumber || '');
+  };
+
+  const cancelEditId = () => {
+    setEditingIdKey(null);
+    setEditingIdValue('');
+  };
+
+  const commitEditId = async (record) => {
+    const trimmed = editingIdValue.trim();
+    if (!trimmed) return;
+    if (trimmed === (record.idNumber || '').trim()) {
+      cancelEditId();
+      return;
+    }
+    const key = getRowKey(record);
+    setSavingIdKey(key);
+    try {
+      if (onUpdateIdNumber) {
+        await onUpdateIdNumber(record, trimmed);
+      }
+      cancelEditId();
+    } finally {
+      setSavingIdKey(null);
+    }
+  };
 
   const filtered = records.filter((r) => {
     const matchesSearch =
@@ -52,8 +112,35 @@ export default function RecordTable({
     return matchesSearch && matchesStatus;
   });
 
+  const sortedFiltered = React.useMemo(() => {
+    if (!sortConfig.key) return filtered;
+    const dir = sortConfig.direction === 'asc' ? 1 : -1;
+    const getSortValue = (rec) => {
+      switch (sortConfig.key) {
+        case 'fullName':
+          return rec.fullName || '';
+        case 'idNumber':
+          return rec.idNumber || '';
+        case 'department':
+          return rec.customFields?.department || '';
+        case 'bloodGroup':
+          return rec.customFields?.bloodGroup || '';
+        case 'printStatus':
+          return rec.printStatus || 'pending';
+        default:
+          return '';
+      }
+    };
+
+    return [...filtered].sort((a, b) => {
+      const va = String(getSortValue(a)).trim();
+      const vb = String(getSortValue(b)).trim();
+      return va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' }) * dir;
+    });
+  }, [filtered, sortConfig]);
+
   const allSelected =
-    filtered.length > 0 && filtered.every((r) => selectedIds.includes(r.id));
+    sortedFiltered.length > 0 && sortedFiltered.every((r) => selectedIds.includes(r.id));
 
   // Render status badge
   const renderStatusBadge = (status) => {
@@ -227,20 +314,50 @@ export default function RecordTable({
                 <input
                   type="checkbox"
                   checked={allSelected}
-                  onChange={(e) => onSelectAll(e.target.checked, filtered.map((r) => r.id))}
+                  onChange={(e) => onSelectAll(e.target.checked, sortedFiltered.map((r) => r.id))}
                   className="rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-0 cursor-pointer"
                 />
               </th>
-              <th className="p-3">Person / Photo</th>
-              <th className="p-3">ID / Badge Number</th>
-              <th className="p-3">Department / Role</th>
-              <th className="p-3">Blood Group</th>
-              <th className="p-3">Print Status</th>
+              <th
+                onClick={() => handleSort('fullName')}
+                className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                title="Sort by Person Name"
+              >
+                Person / Photo {renderSortIcon('fullName')}
+              </th>
+              <th
+                onClick={() => handleSort('idNumber')}
+                className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                title="Sort by ID / Badge Number"
+              >
+                ID / Badge Number {renderSortIcon('idNumber')}
+              </th>
+              <th
+                onClick={() => handleSort('department')}
+                className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                title="Sort by Department"
+              >
+                Department / Role {renderSortIcon('department')}
+              </th>
+              <th
+                onClick={() => handleSort('bloodGroup')}
+                className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                title="Sort by Blood Group"
+              >
+                Blood Group {renderSortIcon('bloodGroup')}
+              </th>
+              <th
+                onClick={() => handleSort('printStatus')}
+                className="p-3 cursor-pointer select-none hover:text-slate-200 transition-colors"
+                title="Sort by Print Status"
+              >
+                Print Status {renderSortIcon('printStatus')}
+              </th>
               <th className="p-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/80 text-slate-200">
-            {filtered.length === 0 ? (
+            {sortedFiltered.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-12 text-center text-slate-400">
                   <div className="flex flex-col items-center gap-2">
@@ -253,12 +370,15 @@ export default function RecordTable({
                 </td>
               </tr>
             ) : (
-              filtered.map((record) => {
+              sortedFiltered.map((record) => {
+                const rowKey = getRowKey(record);
                 const isChecked = selectedIds.includes(record.id);
+                const isEditingId = editingIdKey === rowKey;
+                const isSavingId = savingIdKey === rowKey;
 
                 return (
                   <tr
-                    key={record.id}
+                    key={rowKey}
                     className={`hover:bg-slate-800/40 transition-colors ${
                       isChecked ? 'bg-indigo-600/5' : ''
                     }`}
@@ -319,9 +439,57 @@ export default function RecordTable({
                       </div>
                     </td>
 
-                    {/* ID Number */}
+                    {/* ID Number (Inline Editable) */}
                     <td className="p-3 font-mono font-medium text-indigo-300">
-                      {record.idNumber}
+                      {isEditingId ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingIdValue}
+                            disabled={isSavingId}
+                            onChange={(e) => setEditingIdValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitEditId(record);
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelEditId();
+                              }
+                            }}
+                            className="w-28 sm:w-32 bg-slate-950 border border-indigo-500 rounded-lg px-2 py-1 text-xs font-mono text-white focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => commitEditId(record)}
+                            disabled={isSavingId}
+                            title="Save ID Number (Enter)"
+                            className="p-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditId}
+                            disabled={isSavingId}
+                            title="Cancel (Esc)"
+                            className="p-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => startEditId(record)}
+                          title="Click to edit ID / Badge Number directly"
+                          className="group/id inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-lg hover:bg-slate-800/90 border border-transparent hover:border-slate-700 transition-colors text-left"
+                        >
+                          <span>{record.idNumber || '—'}</span>
+                          <Pencil className="w-3 h-3 text-slate-500 group-hover/id:text-indigo-400 opacity-60 group-hover/id:opacity-100 shrink-0" />
+                        </button>
+                      )}
                     </td>
 
                     {/* Department / Class */}
