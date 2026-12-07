@@ -952,15 +952,12 @@ export default function RecordsPage() {
         }}
       />
 
-      {/* Photo Crop Modal */}
+      {/* Photo Crop & Upload Modal */}
       {isCropOpen && activeCropRecord && (
         <PhotoCropModal
           isOpen={isCropOpen}
           onClose={() => setIsCropOpen(false)}
-          imageSrc={
-            activeCropRecord.photoUrl ||
-            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&h=600&fit=crop'
-          }
+          imageSrc={activeCropRecord.photoUrl || ''}
           record={activeCropRecord}
           orgId={activeCropRecord.orgId || targetActiveOrgId}
           onPhotoSaved={handlePhotoSaved}
