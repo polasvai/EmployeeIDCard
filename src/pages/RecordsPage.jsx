@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import RecordTable from '../components/records/RecordTable';
 import RecordViewModal from '../components/records/RecordViewModal';
 import BulkImportModal from '../components/records/BulkImportModal';
@@ -25,6 +25,8 @@ import {
   AlertCircle,
   CheckCircle,
   X,
+  Building2,
+  RefreshCw,
 } from 'lucide-react';
 import { compressImageFile } from '../utils/imageProcessor';
 import { deletePortraitPhoto } from '../services/storageService';
@@ -34,13 +36,27 @@ const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
 const SAMPLE_RECORDS = [];
 
 export default function RecordsPage() {
-  const { currentUser, organization } = useAuth();
+  const {
+    currentUser,
+    organization,
+    allOrganizations,
+    refreshAdminDirectory,
+    isSuperAdmin,
+  } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlOrgId = searchParams.get('orgId');
+
+  const [selectedCompanyId, setSelectedCompanyId] = useState(
+    urlOrgId || (isSuperAdmin ? 'all' : currentUser?.uid || 'all')
+  );
   const [records, setRecords] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState(DEFAULT_TEMPLATES);
   const [activeTemplate, setActiveTemplate] = useState(DEFAULT_TEMPLATE);
+  const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
+  const [discoveredOrgs, setDiscoveredOrgs] = useState([]);
 
   // Modals
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -67,14 +83,75 @@ export default function RecordsPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Load records and template
   useEffect(() => {
-    async function fetchRecords() {
-      setLoading(true);
+    if (urlOrgId) {
+      setSelectedCompanyId(urlOrgId);
+    } else if (isSuperAdmin) {
+      setSelectedCompanyId((prev) => prev || 'all');
+    } else if (currentUser?.uid) {
+      setSelectedCompanyId(currentUser.uid);
+    }
+  }, [urlOrgId, isSuperAdmin, currentUser?.uid]);
 
-      // Load saved templates from Firestore or localStorage and resolve Company Default
-      let loadedTemplates = DEFAULT_TEMPLATES;
-      if (isFirebaseConfigured && db && currentUser?.uid) {
+  // Load records and templates (All Companies for Super Admin, Own Company for Users)
+  const fetchRecords = async () => {
+    setLoading(true);
+
+    if (isFirebaseConfigured && db && currentUser?.uid) {
+      if (isSuperAdmin) {
+        try {
+          const orgsSnap = await getDocs(collection(db, 'organizations'));
+          const allRecs = [];
+          const tplMapByOrg = {};
+          const orgList = [];
+
+          await Promise.all(
+            orgsSnap.docs.map(async (orgDoc) => {
+              const orgData = orgDoc.data() || {};
+              const orgName = orgData.name || orgData.ownerEmail || orgDoc.id;
+              orgList.push({ id: orgDoc.id, ...orgData, name: orgName });
+
+              const [recsSnap, tplsSnap] = await Promise.all([
+                getDocs(collection(db, 'organizations', orgDoc.id, 'records')),
+                getDocs(collection(db, 'organizations', orgDoc.id, 'templates')).catch(() => null),
+              ]);
+
+              recsSnap.docs.forEach((d) => {
+                allRecs.push({
+                  id: d.id,
+                  orgId: orgDoc.id,
+                  orgName,
+                  ...d.data(),
+                });
+              });
+
+              if (tplsSnap && !tplsSnap.empty) {
+                tplMapByOrg[orgDoc.id] = tplsSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
+              }
+            })
+          );
+
+          setDiscoveredOrgs(orgList);
+          setOrgTemplatesMap(tplMapByOrg);
+          setRecords(allRecs);
+          localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(allRecs));
+
+          // Set active templates context
+          const ownTpls = tplMapByOrg[currentUser.uid] || DEFAULT_TEMPLATES;
+          setTemplates(ownTpls);
+          setActiveTemplate(ownTpls[0] || DEFAULT_TEMPLATE);
+
+          if (refreshAdminDirectory && (!allOrganizations || allOrganizations.length === 0)) {
+            refreshAdminDirectory();
+          }
+          setLoading(false);
+          return;
+        } catch (e) {
+          console.warn('Super Admin Firestore fetch all records failed:', e);
+        }
+      } else {
+        // Regular organization user
+        let loadedTemplates = DEFAULT_TEMPLATES;
         try {
           const tSnap = await getDocs(collection(db, 'organizations', currentUser.uid, 'templates'));
           if (!tSnap.empty) {
@@ -82,49 +159,43 @@ export default function RecordsPage() {
             localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
           }
         } catch (e) {}
-      }
 
-      if (loadedTemplates === DEFAULT_TEMPLATES) {
-        const savedTemplates = localStorage.getItem('id_studio_templates');
-        if (savedTemplates) {
-          try {
-            const parsed = JSON.parse(savedTemplates);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              loadedTemplates = parsed;
-            }
-          } catch (e) {}
-        }
-      }
-      setTemplates(loadedTemplates);
-
-      const defaultTplId =
-        organization?.defaultTemplateId ||
-        localStorage.getItem('id_studio_default_template_id') ||
-        '';
-      const defaultTpl =
-        (defaultTplId && loadedTemplates.find((t) => t.id === defaultTplId)) ||
-        loadedTemplates.find((t) => t.isDefault);
-
-      if (defaultTpl) {
-        setActiveTemplate(defaultTpl);
-      } else {
-        const savedTemplate = localStorage.getItem('id_studio_active_template');
-        if (savedTemplate) {
-          try {
-            setActiveTemplate(JSON.parse(savedTemplate));
-          } catch (e) {
-            setActiveTemplate(loadedTemplates[0]);
+        if (loadedTemplates === DEFAULT_TEMPLATES) {
+          const savedTemplates = localStorage.getItem('id_studio_templates');
+          if (savedTemplates) {
+            try {
+              const parsed = JSON.parse(savedTemplates);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                loadedTemplates = parsed;
+              }
+            } catch (e) {}
           }
-        } else {
-          setActiveTemplate(loadedTemplates[0]);
         }
-      }
+        setTemplates(loadedTemplates);
 
-      if (isFirebaseConfigured && db && currentUser?.uid) {
+        const defaultTplId =
+          organization?.defaultTemplateId ||
+          localStorage.getItem('id_studio_default_template_id') ||
+          '';
+        const defaultTpl =
+          (defaultTplId && loadedTemplates.find((t) => t.id === defaultTplId)) ||
+          loadedTemplates.find((t) => t.isDefault);
+
+        if (defaultTpl) {
+          setActiveTemplate(defaultTpl);
+        } else {
+          setActiveTemplate(loadedTemplates[0] || DEFAULT_TEMPLATE);
+        }
+
         try {
           const recCol = collection(db, 'organizations', currentUser.uid, 'records');
           const snap = await getDocs(recCol);
-          const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            orgId: currentUser.uid,
+            orgName: organization?.name || 'My Organization',
+            ...d.data(),
+          }));
           setRecords(list);
           localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(list));
           setLoading(false);
@@ -133,24 +204,47 @@ export default function RecordsPage() {
           console.warn('Firestore fetch failed, checking local state:', e);
         }
       }
-
-      // Local storage fallback (when offline or before Firebase connects)
-      const saved = localStorage.getItem(LOCAL_STORAGE_KEY_RECORDS);
-      if (saved !== null) {
-        try {
-          setRecords(JSON.parse(saved));
-        } catch (e) {
-          setRecords([]);
-        }
-      } else {
-        setRecords([]);
-        localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify([]));
-      }
-      setLoading(false);
     }
 
+    // Local storage fallback (when offline or before Firebase connects)
+    const savedTemplates = localStorage.getItem('id_studio_templates');
+    if (savedTemplates) {
+      try {
+        const parsed = JSON.parse(savedTemplates);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setTemplates(parsed);
+          setActiveTemplate(parsed[0]);
+        }
+      } catch (e) {}
+    }
+
+    const saved = localStorage.getItem(LOCAL_STORAGE_KEY_RECORDS);
+    if (saved !== null) {
+      try {
+        setRecords(JSON.parse(saved));
+      } catch (e) {
+        setRecords([]);
+      }
+    } else {
+      setRecords([]);
+      localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify([]));
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
     fetchRecords();
-  }, [currentUser]);
+  }, [currentUser, isSuperAdmin]);
+
+  const handleCompanyFilterChange = (orgId) => {
+    setSelectedCompanyId(orgId);
+    setSelectedIds([]);
+    if (orgId && orgId !== 'all') {
+      setSearchParams({ orgId });
+    } else {
+      setSearchParams({});
+    }
+  };
 
   const saveRecordsState = (newRecords) => {
     setRecords(newRecords);
@@ -189,7 +283,9 @@ export default function RecordsPage() {
       try {
         const batch = writeBatch(db);
         idsToDelete.forEach((id) => {
-          const docRef = doc(db, 'organizations', currentUser.uid, 'records', id);
+          const rec = records.find((r) => r.id === id);
+          const targetOrg = rec?.orgId || currentUser.uid;
+          const docRef = doc(db, 'organizations', targetOrg, 'records', id);
           batch.delete(docRef);
           const publicDocRef = doc(db, 'public_cards', id);
           batch.delete(publicDocRef);
@@ -222,7 +318,8 @@ export default function RecordsPage() {
 
     if (isFirebaseConfigured && db && currentUser?.uid) {
       try {
-        const docRef = doc(db, 'organizations', currentUser.uid, 'records', activeCropRecord.id);
+        const targetOrg = activeCropRecord.orgId || currentUser.uid;
+        const docRef = doc(db, 'organizations', targetOrg, 'records', activeCropRecord.id);
         await setDoc(docRef, { photoUrl }, { merge: true });
       } catch (e) {
         console.error('Error updating record photo in firestore:', e);
@@ -253,7 +350,9 @@ export default function RecordsPage() {
       try {
         const batch = writeBatch(db);
         idsToSend.forEach((id) => {
-          const docRef = doc(db, 'organizations', currentUser.uid, 'records', id);
+          const rec = records.find((r) => r.id === id);
+          const targetOrg = rec?.orgId || currentUser.uid;
+          const docRef = doc(db, 'organizations', targetOrg, 'records', id);
           batch.update(docRef, { printStatus: 'sent_to_print' });
         });
         await batch.commit();
@@ -275,7 +374,9 @@ export default function RecordsPage() {
       try {
         const batch = writeBatch(db);
         printedIds.forEach((id) => {
-          const docRef = doc(db, 'organizations', currentUser.uid, 'records', id);
+          const rec = records.find((r) => r.id === id);
+          const targetOrg = rec?.orgId || currentUser.uid;
+          const docRef = doc(db, 'organizations', targetOrg, 'records', id);
           batch.update(docRef, { printStatus: targetStatus });
         });
         await batch.commit();
@@ -370,6 +471,38 @@ export default function RecordsPage() {
     }
   };
 
+  // Merged list of organizations for Super Admin company selection
+  const companyOptions = React.useMemo(() => {
+    const map = new Map();
+    (allOrganizations || []).forEach((o) => {
+      if (o?.id && o.id !== 'superadmin-hq') map.set(o.id, o);
+    });
+    (discoveredOrgs || []).forEach((o) => {
+      if (o?.id) {
+        const existing = map.get(o.id) || {};
+        map.set(o.id, { ...existing, ...o });
+      }
+    });
+    records.forEach((r) => {
+      if (r.orgId && !map.has(r.orgId)) {
+        map.set(r.orgId, { id: r.orgId, name: r.orgName || r.orgId });
+      }
+    });
+    return Array.from(map.values());
+  }, [allOrganizations, discoveredOrgs, records]);
+
+  const visibleRecords =
+    isSuperAdmin && selectedCompanyId && selectedCompanyId !== 'all'
+      ? records.filter((r) => r.orgId === selectedCompanyId)
+      : records;
+
+  const targetActiveOrgId =
+    isSuperAdmin && selectedCompanyId && selectedCompanyId !== 'all'
+      ? selectedCompanyId
+      : currentUser?.uid;
+
+  const selectedCompanyObj = companyOptions.find((o) => o.id === selectedCompanyId);
+
   const recordsToPrint = records.filter((r) => printTargetIds.includes(r.id));
 
   return (
@@ -391,14 +524,26 @@ export default function RecordsPage() {
         <div>
           <h2 className="text-xl sm:text-2xl font-bold text-slate-100">Member Roster & ID Records</h2>
           <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 sm:mt-1">
-            Manage students, employees, portrait photos, and trigger CR80 / A4 print batches
+            {isSuperAdmin
+              ? `Viewing ${
+                  selectedCompanyId === 'all'
+                    ? `all ${records.length} records across ${companyOptions.length} companies`
+                    : `${visibleRecords.length} records for ${selectedCompanyObj?.name || selectedCompanyId}`
+                }`
+              : 'Manage students, employees, portrait photos, and trigger CR80 / A4 print batches'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
           {/* New Member Data Entry Button */}
           <button
-            onClick={() => navigate('/entry')}
+            onClick={() =>
+              navigate(
+                isSuperAdmin && selectedCompanyId !== 'all'
+                  ? `/entry?orgId=${selectedCompanyId}`
+                  : '/entry'
+              )
+            }
             className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow-md shadow-indigo-600/30 transition-all whitespace-nowrap"
           >
             <UserPlus className="w-4 h-4 shrink-0" />
@@ -424,34 +569,93 @@ export default function RecordsPage() {
             className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition-colors whitespace-nowrap"
           >
             <Upload className="w-4 h-4 text-indigo-400 shrink-0" />
-            <span>Import CSV</span>
+            <span>Import Excel/CSV</span>
           </button>
 
           {/* Print All Button */}
           <button
-            onClick={() => handleOpenPrint(records.map((r) => r.id))}
-            disabled={records.length === 0}
+            onClick={() => handleOpenPrint(visibleRecords.map((r) => r.id))}
+            disabled={visibleRecords.length === 0}
             className="flex-1 sm:flex-initial flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition-all disabled:opacity-50 whitespace-nowrap"
           >
             <Printer className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>Print All ({records.length})</span>
+            <span>Print All ({visibleRecords.length})</span>
           </button>
         </div>
       </div>
 
+      {/* Super Admin Company Selection & All Records Loader Bar */}
+      {isSuperAdmin && (
+        <div className="bg-slate-900/90 border border-purple-500/30 rounded-2xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-lg">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="flex items-center gap-2 text-purple-300 font-semibold shrink-0">
+              <Building2 className="w-4 h-4 text-purple-400" />
+              <span>Select Company:</span>
+            </div>
+
+            <select
+              value={selectedCompanyId}
+              onChange={(e) => handleCompanyFilterChange(e.target.value)}
+              className="flex-1 sm:flex-initial sm:min-w-[260px] bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 font-semibold focus:outline-none focus:border-purple-500 cursor-pointer"
+            >
+              <option value="all">
+                All Companies — Load All Records ({records.length})
+              </option>
+              {companyOptions.map((org) => {
+                const orgCount = records.filter((r) => r.orgId === org.id).length;
+                return (
+                  <option key={org.id} value={org.id}>
+                    {org.name || org.ownerEmail || org.id} ({orgCount} records)
+                  </option>
+                );
+              })}
+            </select>
+
+            {selectedCompanyId !== 'all' && (
+              <button
+                type="button"
+                onClick={() => handleCompanyFilterChange('all')}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-[11px] font-medium transition-colors"
+              >
+                Show All Companies
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={fetchRecords}
+            disabled={loading}
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 text-purple-200 border border-purple-500/30 font-semibold transition-colors disabled:opacity-60 shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>{loading ? 'Loading...' : 'Reload All Records'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Main Table */}
       <RecordTable
-        records={records}
+        records={visibleRecords}
         selectedIds={selectedIds}
         onToggleSelect={handleToggleSelect}
         onSelectAll={handleSelectAll}
         onDeleteRecords={handleDeleteRecords}
         onOpenCropModal={handleOpenCrop}
-        onOpenAddModal={() => navigate('/entry')}
-        onEditRecord={(record) => navigate(`/entry?id=${record.id}`)}
+        onOpenAddModal={() =>
+          navigate(
+            isSuperAdmin && selectedCompanyId !== 'all'
+              ? `/entry?orgId=${selectedCompanyId}`
+              : '/entry'
+          )
+        }
+        onEditRecord={(record) =>
+          navigate(`/entry?id=${record.id}${record.orgId ? `&orgId=${record.orgId}` : ''}`)
+        }
         onViewRecord={(record) => setViewRecord(record)}
         onOpenPrintModal={handleOpenPrint}
         onSendToPrint={handleSendToPrint}
+        showOrganization={isSuperAdmin}
       />
 
       {/* Full Record View Modal */}
@@ -459,7 +663,9 @@ export default function RecordsPage() {
         isOpen={!!viewRecord}
         onClose={() => setViewRecord(null)}
         record={viewRecord}
-        onEdit={(record) => navigate(`/entry?id=${record.id}`)}
+        onEdit={(record) =>
+          navigate(`/entry?id=${record.id}${record.orgId ? `&orgId=${record.orgId}` : ''}`)
+        }
         onPrint={handleOpenPrint}
       />
 
@@ -467,9 +673,22 @@ export default function RecordsPage() {
       <BulkImportModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        orgId={currentUser?.uid}
-        templateId="default"
-        onImportComplete={handleImportComplete}
+        orgId={targetActiveOrgId}
+        templateId={
+          selectedCompanyObj?.defaultTemplateId ||
+          organization?.defaultTemplateId ||
+          'tpl-corporate'
+        }
+        onImportComplete={(importedList) => {
+          const orgName =
+            selectedCompanyObj?.name || organization?.name || 'Organization';
+          const tagged = importedList.map((r) => ({
+            ...r,
+            orgId: r.orgId || targetActiveOrgId,
+            orgName: r.orgName || orgName,
+          }));
+          handleImportComplete(tagged);
+        }}
       />
 
       {/* Photo Crop Modal */}
@@ -482,28 +701,73 @@ export default function RecordsPage() {
             'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=600&h=600&fit=crop'
           }
           record={activeCropRecord}
-          orgId={currentUser?.uid}
+          orgId={activeCropRecord.orgId || targetActiveOrgId}
           onPhotoSaved={handlePhotoSaved}
         />
       )}
 
       {/* Print & PDF Imposition Modal */}
-      {isPrintOpen && (
-        <PrintPreviewModal
-          isOpen={isPrintOpen}
-          onClose={() => setIsPrintOpen(false)}
-          records={recordsToPrint}
-          template={activeTemplate}
-          templates={templates}
-          defaultTemplateId={
-            organization?.defaultTemplateId ||
-            localStorage.getItem('id_studio_default_template_id') ||
-            activeTemplate?.id
+      {isPrintOpen && (() => {
+        const orgDefaultsMap = {};
+        companyOptions.forEach((org) => {
+          const tpls = orgTemplatesMap[org.id] || [];
+          const matchedDefault =
+            (org.defaultTemplateId &&
+              (tpls.find((t) => t.id === org.defaultTemplateId) ||
+                DEFAULT_TEMPLATES.find((t) => t.id === org.defaultTemplateId))) ||
+            tpls.find((t) => t.isDefault) ||
+            tpls[0];
+          if (matchedDefault) {
+            orgDefaultsMap[org.id] = matchedDefault;
           }
-          onMarkPrinted={handleMarkPrinted}
-          onSendToPrint={handleSendToPrint}
-        />
-      )}
+        });
+
+        const printOrgIds = Array.from(
+          new Set(recordsToPrint.map((c) => c.orgId).filter(Boolean))
+        );
+        const primaryOrgId =
+          printOrgIds.length === 1
+            ? printOrgIds[0]
+            : selectedCompanyId !== 'all'
+            ? selectedCompanyId
+            : printOrgIds[0];
+
+        const primaryOrg = companyOptions.find((o) => o.id === primaryOrgId);
+        const primaryOrgTpls =
+          (primaryOrgId && orgTemplatesMap[primaryOrgId]) || templates;
+
+        const combinedMap = new Map();
+        primaryOrgTpls.forEach((t) => combinedMap.set(t.id, t));
+        DEFAULT_TEMPLATES.forEach((t) => {
+          if (!combinedMap.has(t.id)) combinedMap.set(t.id, t);
+        });
+        const modalTemplates = Array.from(combinedMap.values());
+
+        const primaryDefaultTpl =
+          (primaryOrgId && orgDefaultsMap[primaryOrgId]) ||
+          activeTemplate ||
+          modalTemplates[0];
+
+        return (
+          <PrintPreviewModal
+            isOpen={isPrintOpen}
+            onClose={() => setIsPrintOpen(false)}
+            records={recordsToPrint}
+            template={primaryDefaultTpl}
+            templates={modalTemplates}
+            defaultTemplateId={
+              primaryOrg?.defaultTemplateId ||
+              primaryDefaultTpl?.id ||
+              organization?.defaultTemplateId ||
+              localStorage.getItem('id_studio_default_template_id') ||
+              activeTemplate?.id
+            }
+            orgDefaultsMap={orgDefaultsMap}
+            onMarkPrinted={handleMarkPrinted}
+            onSendToPrint={handleSendToPrint}
+          />
+        );
+      })()}
 
       {/* Add Single Record Modal */}
       {isAddOpen && (

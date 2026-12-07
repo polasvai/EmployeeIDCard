@@ -13,6 +13,7 @@ import {
   Truck,
   Send,
   Eye,
+  Building2,
 } from 'lucide-react';
 
 export default function RecordTable({
@@ -27,6 +28,7 @@ export default function RecordTable({
   onEditRecord,
   onViewRecord,
   onSendToPrint,
+  showOrganization = false,
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -37,7 +39,8 @@ export default function RecordTable({
       r.nameBangla?.includes(searchTerm) ||
       r.customFields?.nameBangla?.includes(searchTerm) ||
       r.idNumber?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.customFields?.department?.toLowerCase().includes(searchTerm.toLowerCase());
+      r.customFields?.department?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.orgName?.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchesStatus =
       statusFilter === 'all'
@@ -306,6 +309,12 @@ export default function RecordTable({
                           <p className="text-[11px] text-slate-400">
                             {record.customFields?.designation || record.email || 'Member'}
                           </p>
+                          {showOrganization && record.orgName && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-300 border border-purple-500/20 text-[10px] font-medium">
+                              <Building2 className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate max-w-[180px]">{record.orgName}</span>
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>

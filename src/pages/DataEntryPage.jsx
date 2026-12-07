@@ -70,10 +70,14 @@ const INITIAL_FORM = {
 };
 
 export default function DataEntryPage() {
-  const { currentUser, organization } = useAuth();
+  const { currentUser, organization, allOrganizations, isSuperAdmin } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const editId = searchParams.get('id');
+  const urlOrgId = searchParams.get('orgId');
+  const targetOrgId = isSuperAdmin && urlOrgId ? urlOrgId : currentUser?.uid;
+  const targetOrgObj =
+    (allOrganizations || []).find((o) => o.id === targetOrgId) || organization;
 
   const [activeTab, setActiveTab] = useState(
     searchParams.get('tab') === 'company' ? 'company' : 'cards'
@@ -106,12 +110,14 @@ export default function DataEntryPage() {
     async function initData() {
       // 1. Load templates (Firestore first, then localStorage)
       let loadedTemplates = DEFAULT_TEMPLATES;
-      if (isFirebaseConfigured && db && currentUser?.uid) {
+      if (isFirebaseConfigured && db && targetOrgId) {
         try {
-          const tSnap = await getDocs(collection(db, 'organizations', currentUser.uid, 'templates'));
+          const tSnap = await getDocs(collection(db, 'organizations', targetOrgId, 'templates'));
           if (!tSnap.empty) {
             loadedTemplates = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
+            if (targetOrgId === currentUser?.uid) {
+              localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
+            }
           }
         } catch (e) {}
       }
@@ -130,7 +136,7 @@ export default function DataEntryPage() {
       setTemplates(loadedTemplates);
 
       const defaultTplId =
-        organization?.defaultTemplateId ||
+        targetOrgObj?.defaultTemplateId ||
         localStorage.getItem('id_studio_default_template_id') ||
         '';
       const defaultTpl =
@@ -140,9 +146,9 @@ export default function DataEntryPage() {
 
       // 2. If editing existing record:
       if (editId) {
-        if (isFirebaseConfigured && db && currentUser?.uid) {
+        if (isFirebaseConfigured && db && targetOrgId) {
           try {
-            const docRef = doc(db, 'organizations', currentUser.uid, 'records', editId);
+            const docRef = doc(db, 'organizations', targetOrgId, 'records', editId);
             const snap = await getDoc(docRef);
             if (snap.exists()) {
               const data = snap.data();
@@ -187,7 +193,7 @@ export default function DataEntryPage() {
       }
     }
     initData();
-  }, [editId, currentUser, organization?.defaultTemplateId]);
+  }, [editId, targetOrgId, targetOrgObj?.defaultTemplateId]);
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -270,11 +276,12 @@ export default function DataEntryPage() {
     };
 
     // 1. Firebase save
-    if (isFirebaseConfigured && db && currentUser?.uid) {
+    if (isFirebaseConfigured && db && targetOrgId) {
       try {
-        const docRef = doc(db, 'organizations', currentUser.uid, 'records', recordId);
+        const docRef = doc(db, 'organizations', targetOrgId, 'records', recordId);
         await setDoc(docRef, {
           ...recordToSave,
+          orgId: targetOrgId,
           updatedAt: serverTimestamp(),
         });
 
@@ -287,14 +294,14 @@ export default function DataEntryPage() {
             fullName: recordToSave.fullName || '',
             nameBangla: recordToSave.nameBangla || '',
             photoUrl: recordToSave.photoUrl || '',
-            designation: recordToSave.designation || '',
-            department: recordToSave.department || '',
-            joiningDate: recordToSave.joiningDate || '',
-            validThru: recordToSave.validThru || '',
-            bloodGroup: recordToSave.bloodGroup || '',
-            status: recordToSave.status || 'active',
-            orgId: currentUser.uid,
-            organizationName: currentUser.tenantName || currentUser.displayName || 'ID Card Studio Client',
+            designation: recordToSave.customFields?.designation || '',
+            department: recordToSave.customFields?.department || '',
+            joiningDate: recordToSave.customFields?.joiningDate || '',
+            validThru: recordToSave.customFields?.validThru || '',
+            bloodGroup: recordToSave.customFields?.bloodGroup || '',
+            status: recordToSave.customFields?.status || 'active',
+            orgId: targetOrgId,
+            organizationName: targetOrgObj?.name || currentUser?.displayName || 'ID Card Studio Client',
             updatedAt: serverTimestamp(),
           });
         } catch (pubErr) {
@@ -1328,7 +1335,7 @@ export default function DataEntryPage() {
           onClose={() => setIsCropOpen(false)}
           imageSrc={cropImageSrc}
           record={{ fullName: formData.fullName || 'Member', id: editId || 'new' }}
-          orgId={currentUser?.uid}
+          orgId={targetOrgId}
           onPhotoSaved={handlePhotoSaved}
         />
       )}
@@ -1342,7 +1349,7 @@ export default function DataEntryPage() {
           template={activeTemplate}
           templates={templates}
           defaultTemplateId={
-            organization?.defaultTemplateId ||
+            targetOrgObj?.defaultTemplateId ||
             localStorage.getItem('id_studio_default_template_id') ||
             activeTemplate?.id
           }
@@ -1354,7 +1361,7 @@ export default function DataEntryPage() {
       <BulkImportModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        orgId={currentUser?.uid}
+        orgId={targetOrgId}
         templateId={formData.templateId || 'tpl-corporate'}
         onImportComplete={(importedList) => {
           try {
