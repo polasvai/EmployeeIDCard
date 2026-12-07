@@ -32,6 +32,7 @@ service cloud.firestore {
     //   - ownerPhotoUrl: string | null (optional, max 2048 chars)
     //   - designerEnabled: bool (optional, managed by Super Admin on updates)
     //   - defaultTemplateId: string (optional, max 128 chars)
+    //   - enabledFields: list (optional, list of strings, max 100 entries, managed by Super Admin)
     //   - sharedWithUids: list (optional, max 200 UIDs, managed by Super Admin)
     //   - sharedGrants: list | map (optional, max 200 entries, managed by Super Admin)
     //   - createdAt, updatedAt, lastLoginAt: timestamp | string | null (optional)
@@ -222,6 +223,7 @@ service cloud.firestore {
         isValidOptionalString(data, 'ownerPhotoUrl', 0, 2048) &&
         isValidOptionalBool(data, 'designerEnabled') &&
         isValidOptionalString(data, 'defaultTemplateId', 0, 128) &&
+        isValidOptionalList(data, 'enabledFields', 100) &&
         isValidOptionalList(data, 'sharedWithUids', 200) &&
         isValidOptionalListOrMap(data, 'sharedGrants', 200) &&
         isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
@@ -233,7 +235,8 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'sharedWithUids',
           'sharedGrants',
-          'designerEnabled'
+          'designerEnabled',
+          'enabledFields'
         ]) &&
         (!('ownerUid' in resource.data) || ('ownerUid' in request.resource.data && request.resource.data.ownerUid == resource.data.ownerUid)) &&
         (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid);
@@ -323,6 +326,7 @@ service cloud.firestore {
         isValidOrganization(request.resource.data) &&
         !('sharedWithUids' in request.resource.data) &&
         !('sharedGrants' in request.resource.data) &&
+        !('enabledFields' in request.resource.data) &&
         (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid)
       );
 

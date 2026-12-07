@@ -12,6 +12,7 @@ import {
   Shield,
   Lock,
   Building2,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { APP_VERSION } from '../../config/version';
@@ -198,6 +199,27 @@ export default function Sidebar({ isOpen, onClose }) {
               </div>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200">
                 {allUsers?.length || 0}
+              </span>
+            </NavLink>
+
+            <NavLink
+              to="/admin?tab=fields"
+              onClick={isMobileDrawer ? onClose : undefined}
+              className={() => {
+                const active = location.pathname === '/admin' && currentAdminTab === 'fields';
+                return `flex items-center justify-between px-3 py-2 rounded-xl font-medium text-xs transition-all ${
+                  active
+                    ? 'bg-purple-600 text-white shadow-md shadow-purple-600/20'
+                    : 'text-purple-300 hover:text-white hover:bg-purple-600/10'
+                }`;
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <SlidersHorizontal className="w-4 h-4 shrink-0 text-purple-400" />
+                <span>Fields Control</span>
+              </div>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                ACL
               </span>
             </NavLink>
           </nav>

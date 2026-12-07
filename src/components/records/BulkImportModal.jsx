@@ -6,6 +6,7 @@ import { db, isFirebaseConfigured } from '../../config/firebase';
 import { writeBatch, doc, collection, serverTimestamp } from 'firebase/firestore';
 import { useAuth } from '../../contexts/AuthContext';
 import { buildPublicCardPayload } from '../../utils/publicCardSync';
+import { resolveEnabledFieldsForOrg } from '../../constants/fieldControls';
 
 const STANDARD_FIELDS = [
   { key: 'fullName', label: 'Full Name (English) *', required: true },
@@ -45,9 +46,13 @@ export default function BulkImportModal({
   templateId,
   onImportComplete,
 }) {
-  const { organization, allOrganizations, currentUser } = useAuth();
+  const { organization, allOrganizations, currentUser, isSuperAdmin } = useAuth();
   const targetOrgObj =
     (allOrganizations || []).find((o) => o.id === orgId) || organization || {};
+  const orgEnabledFields = resolveEnabledFieldsForOrg(targetOrgObj);
+  const visibleStandardFields = isSuperAdmin
+    ? STANDARD_FIELDS
+    : STANDARD_FIELDS.filter((f) => orgEnabledFields.includes(f.key));
   const [file, setFile] = useState(null);
   const [headers, setHeaders] = useState([]);
   const [parsedRows, setParsedRows] = useState([]);
@@ -338,7 +343,7 @@ export default function BulkImportModal({
                   Map Columns to ID Card Fields
                 </h4>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {STANDARD_FIELDS.map((field) => (
+                  {visibleStandardFields.map((field) => (
                     <div
                       key={field.key}
                       className="bg-slate-800/40 border border-slate-800 rounded-lg p-2.5 flex flex-col gap-1"

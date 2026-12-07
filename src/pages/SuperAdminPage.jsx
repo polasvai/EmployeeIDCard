@@ -4,6 +4,12 @@ import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import PrintPreviewModal from '../components/print/PrintPreviewModal';
 import ShareRecordsModal from '../components/records/ShareRecordsModal';
 import { DEFAULT_TEMPLATES } from '../constants/printSpecs';
+import {
+  DATA_ENTRY_FIELD_GROUPS,
+  DEFAULT_ENABLED_FIELDS,
+  ALL_DATA_ENTRY_FIELD_KEYS,
+  resolveEnabledFieldsForOrg,
+} from '../constants/fieldControls';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import {
   collection,
@@ -50,6 +56,9 @@ import {
   Share2,
   Link2,
   Trash2,
+  SlidersHorizontal,
+  RotateCcw,
+  Check,
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
@@ -81,10 +90,12 @@ export default function SuperAdminPage() {
     directoryLoading,
     refreshAdminDirectory,
     toggleDesignerForOrg,
+    updateEnabledFieldsForOrg,
   } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('tab') || 'queue'; // 'queue' | 'organizations' | 'users'
-  const setActiveTab = (tab) => setSearchParams({ tab });
+  const activeTab = searchParams.get('tab') || 'queue'; // 'queue' | 'organizations' | 'users' | 'fields'
+  const urlFieldOrgId = searchParams.get('orgId') || '';
+  const setActiveTab = (tab, extraParams = {}) => setSearchParams({ tab, ...extraParams });
 
   const [records, setRecords] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -104,6 +115,19 @@ export default function SuperAdminPage() {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [shareSourceOrgId, setShareSourceOrgId] = useState('');
   const [sharePreselectedRecords, setSharePreselectedRecords] = useState([]);
+  const [fieldControlOrgId, setFieldControlOrgId] = useState(urlFieldOrgId);
+  const [fieldOrgSearch, setFieldOrgSearch] = useState('');
+  const [savingFields, setSavingFields] = useState(false);
+
+  useEffect(() => {
+    if (urlFieldOrgId) {
+      setFieldControlOrgId(urlFieldOrgId);
+    } else if (!fieldControlOrgId && allOrganizations?.length > 0) {
+      const firstClient =
+        allOrganizations.find((o) => o.id !== 'superadmin-hq') || allOrganizations[0];
+      if (firstClient?.id) setFieldControlOrgId(firstClient.id);
+    }
+  }, [urlFieldOrgId, allOrganizations, fieldControlOrgId]);
 
   const openShareModal = ({ sourceOrgId = '', preselected = [] } = {}) => {
     setShareSourceOrgId(sourceOrgId);
@@ -566,6 +590,18 @@ export default function SuperAdminPage() {
         >
           <Users className="w-4 h-4 shrink-0" />
           <span>Users Directory ({allUsers?.length || 0})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('fields')}
+          className={`flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs font-semibold transition-all shrink-0 ${
+            activeTab === 'fields'
+              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/20'
+              : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4 shrink-0" />
+          <span>Fields Control</span>
         </button>
       </div>
 
@@ -1144,6 +1180,19 @@ export default function SuperAdminPage() {
                             </Link>
 
                             <button
+                              type="button"
+                              onClick={() => {
+                                setFieldControlOrgId(org.id);
+                                setActiveTab('fields', { orgId: org.id });
+                              }}
+                              title="Configure visible input fields for this organization"
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-semibold text-xs transition-colors flex items-center gap-1"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                              <span>Fields</span>
+                            </button>
+
+                            <button
                               onClick={() => setSelectedOrgModal(org)}
                               title="View full organization profile & assets"
                               className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition-colors"
@@ -1360,6 +1409,22 @@ export default function SuperAdminPage() {
                               <span>Share ({userCards.length})</span>
                             </button>
 
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const oid = user.orgId || user.uid;
+                                if (oid) {
+                                  setFieldControlOrgId(oid);
+                                  setActiveTab('fields', { orgId: oid });
+                                }
+                              }}
+                              title={`Manage Data Entry input fields for ${user.email}`}
+                              className="px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold transition-colors flex items-center gap-1"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                              <span>Fields</span>
+                            </button>
+
                             {userOrg && (
                               <button
                                 onClick={() => setSelectedOrgModal(userOrg)}
@@ -1439,6 +1504,283 @@ export default function SuperAdminPage() {
           )}
         </div>
       )}
+
+      {/* TAB 4: FIELDS CONTROL (PER-USER / PER-ORGANIZATION FIELD ACCESS) */}
+      {activeTab === 'fields' && (() => {
+        const selectableOrgs = (allOrganizations || []).filter((org) => {
+          if (!fieldOrgSearch.trim()) return true;
+          const q = fieldOrgSearch.toLowerCase();
+          return (
+            org.name?.toLowerCase().includes(q) ||
+            org.ownerEmail?.toLowerCase().includes(q) ||
+            org.ownerName?.toLowerCase().includes(q) ||
+            org.id?.toLowerCase().includes(q)
+          );
+        });
+
+        const selectedOrg =
+          (allOrganizations || []).find((o) => o.id === fieldControlOrgId) ||
+          selectableOrgs[0] ||
+          null;
+
+        const enabledList = resolveEnabledFieldsForOrg(selectedOrg);
+        const isCustomConfigured = Array.isArray(selectedOrg?.enabledFields);
+
+        const applyFieldsUpdate = async (nextList, message) => {
+          if (!selectedOrg) return;
+          try {
+            setSavingFields(true);
+            await updateEnabledFieldsForOrg(selectedOrg.id, nextList);
+            if (message) showToast(message);
+          } catch (err) {
+            showToast(err.message || 'Failed to update fields settings.', 'error');
+          } finally {
+            setSavingFields(false);
+          }
+        };
+
+        const toggleSingleField = (key) => {
+          if (!selectedOrg) return;
+          const next = enabledList.includes(key)
+            ? enabledList.filter((k) => k !== key)
+            : [...enabledList, key];
+          applyFieldsUpdate(next);
+        };
+
+        const toggleGroupFields = (group) => {
+          if (!selectedOrg) return;
+          const groupKeys = group.fields.map((f) => f.key);
+          const allIn = groupKeys.every((k) => enabledList.includes(k));
+          const next = allIn
+            ? enabledList.filter((k) => !groupKeys.includes(k))
+            : Array.from(new Set([...enabledList, ...groupKeys]));
+          applyFieldsUpdate(
+            next,
+            `${allIn ? 'Disabled' : 'Enabled'} all fields in "${group.title}" for ${selectedOrg.name || selectedOrg.ownerEmail}.`
+          );
+        };
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left: User / Organization Selector List */}
+            <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl flex flex-col">
+              <div className="p-4 border-b border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-slate-100 text-sm flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-purple-400" />
+                    <span>Select User / Organization</span>
+                  </h3>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    {selectableOrgs.length} accounts
+                  </span>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Filter by user email or company..."
+                    value={fieldOrgSearch}
+                    onChange={(e) => setFieldOrgSearch(e.target.value)}
+                    className="w-full bg-slate-800 border border-slate-700 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-purple-500"
+                  />
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-800/70 max-h-[600px] overflow-y-auto">
+                {selectableOrgs.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-slate-400">
+                    No matching users or organizations found.
+                  </p>
+                ) : (
+                  selectableOrgs.map((org) => {
+                    const orgFields = resolveEnabledFieldsForOrg(org);
+                    const isSelected = selectedOrg?.id === org.id;
+                    const hasCustom = Array.isArray(org.enabledFields);
+
+                    return (
+                      <button
+                        key={org.id}
+                        type="button"
+                        onClick={() => setFieldControlOrgId(org.id)}
+                        className={`w-full text-left p-3.5 transition-colors flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-purple-600/20 border-l-4 border-purple-500'
+                            : 'hover:bg-slate-800/40 border-l-4 border-transparent'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-100 text-xs truncate">
+                            {org.name || org.ownerName || 'Organization'}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-400 truncate">
+                            {org.ownerEmail || org.email || org.id}
+                          </p>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono border ${
+                              hasCustom
+                                ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                                : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            }`}
+                          >
+                            {orgFields.length}/{ALL_DATA_ENTRY_FIELD_KEYS.length}
+                          </span>
+                          <span className="text-[9px] text-slate-500">
+                            {hasCustom ? 'Custom' : 'Default 7'}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Right: Per-Field Access Switches */}
+            <div className="lg:col-span-8 bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-xl flex flex-col">
+              {selectedOrg ? (
+                <>
+                  {/* Header & Preset Actions */}
+                  <div className="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-900/90">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="font-bold text-white text-base truncate">
+                          {selectedOrg.name || 'Organization'}
+                        </h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isCustomConfigured
+                              ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                          }`}
+                        >
+                          {enabledList.length} of {ALL_DATA_ENTRY_FIELD_KEYS.length} Fields Enabled
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 font-mono truncate mt-0.5">
+                        User: {selectedOrg.ownerEmail || selectedOrg.email || selectedOrg.id}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        disabled={savingFields}
+                        onClick={() =>
+                          applyFieldsUpdate(
+                            DEFAULT_ENABLED_FIELDS,
+                            `Reset ${selectedOrg.name} to default 7 fields (Photo, Name, ID, Dept, Designation, Blood Group, Phone).`
+                          )
+                        }
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Default (7 Fields)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={savingFields}
+                        onClick={() =>
+                          applyFieldsUpdate(
+                            ALL_DATA_ENTRY_FIELD_KEYS,
+                            `Enabled all ${ALL_DATA_ENTRY_FIELD_KEYS.length} input fields for ${selectedOrg.name}.`
+                          )
+                        }
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Enable All ({ALL_DATA_ENTRY_FIELD_KEYS.length})</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Field Groups Grid */}
+                  <div className="p-5 space-y-5">
+                    {DATA_ENTRY_FIELD_GROUPS.map((group) => {
+                      const groupKeys = group.fields.map((f) => f.key);
+                      const enabledInGroup = groupKeys.filter((k) =>
+                        enabledList.includes(k)
+                      ).length;
+                      const allGroupEnabled = enabledInGroup === groupKeys.length;
+
+                      return (
+                        <div
+                          key={group.id}
+                          className="bg-slate-950/60 border border-slate-800 rounded-2xl p-4 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+                            <div>
+                              <h4 className="font-semibold text-slate-100 text-xs sm:text-sm">
+                                {group.title}
+                              </h4>
+                              <p className="text-[11px] text-slate-400">{group.description}</p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={savingFields}
+                              onClick={() => toggleGroupFields(group)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px] font-medium transition-colors"
+                            >
+                              {allGroupEnabled ? 'Disable All' : 'Enable All'} ({enabledInGroup}/
+                              {groupKeys.length})
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {group.fields.map((field) => {
+                              const checked = enabledList.includes(field.key);
+                              return (
+                                <label
+                                  key={field.key}
+                                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer transition-all ${
+                                    checked
+                                      ? 'bg-indigo-600/10 border-indigo-500/40 text-slate-100'
+                                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs font-medium truncate">
+                                        {field.label}
+                                      </span>
+                                      {field.defaultEnabled && (
+                                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold shrink-0">
+                                          Default
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span className="text-[10px] font-mono text-slate-500">
+                                      {field.key}
+                                    </span>
+                                  </div>
+
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    disabled={savingFields}
+                                    onChange={() => toggleSingleField(field.key)}
+                                    className="w-4 h-4 rounded bg-slate-800 border-slate-600 text-indigo-600 focus:ring-0 cursor-pointer shrink-0"
+                                  />
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="p-10 text-center text-xs text-slate-400">
+                  Select a user or organization on the left to configure visible input fields.
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ORGANIZATION DETAILS INSPECTION MODAL */}
       {selectedOrgModal && (() => {

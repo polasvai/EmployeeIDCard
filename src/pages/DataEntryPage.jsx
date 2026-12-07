@@ -28,6 +28,7 @@ import PrintPreviewModal from '../components/print/PrintPreviewModal';
 import CompanyInfoForm from '../components/records/CompanyInfoForm';
 import BulkImportModal from '../components/records/BulkImportModal';
 import { DEFAULT_TEMPLATES, DEFAULT_TEMPLATE } from '../constants/printSpecs';
+import { resolveEnabledFieldsForOrg } from '../constants/fieldControls';
 import { db, isFirebaseConfigured } from '../config/firebase';
 import { doc, setDoc, getDoc, getDocs, collection, serverTimestamp } from 'firebase/firestore';
 import { compressImageFile } from '../utils/imageProcessor';
@@ -106,6 +107,17 @@ export default function DataEntryPage() {
   const targetOrgObj =
     (allOrganizations || []).find((o) => o.id === targetOrgId) || organization;
 
+  const [liveEnabledFields, setLiveEnabledFields] = useState(null);
+  const activeOrgEnabledFields = Array.isArray(liveEnabledFields)
+    ? liveEnabledFields
+    : resolveEnabledFieldsForOrg(targetOrgObj);
+  const [adminPreviewRestricted, setAdminPreviewRestricted] = useState(false);
+  const isFieldEnabled = (key) => {
+    if (isSuperAdmin && !adminPreviewRestricted) return true;
+    return activeOrgEnabledFields.includes(key);
+  };
+  const anyFieldEnabled = (keys = []) => keys.some((k) => isFieldEnabled(k));
+
   const [activeTab, setActiveTab] = useState(
     searchParams.get('tab') === 'company' ? 'company' : 'cards'
   );
@@ -135,11 +147,22 @@ export default function DataEntryPage() {
   // Load templates & existing record (if editing)
   useEffect(() => {
     async function initData() {
-      // 1. Load templates (Firestore first, then localStorage)
+      // 1. Load live org settings (enabledFields) & templates (Firestore first, then localStorage)
       let loadedTemplates = DEFAULT_TEMPLATES;
       if (isFirebaseConfigured && db && targetOrgId) {
         try {
-          const tSnap = await getDocs(collection(db, 'organizations', targetOrgId, 'templates'));
+          const [tSnap, orgSnap] = await Promise.all([
+            getDocs(collection(db, 'organizations', targetOrgId, 'templates')),
+            getDoc(doc(db, 'organizations', targetOrgId)).catch(() => null),
+          ]);
+          if (orgSnap?.exists()) {
+            const orgData = orgSnap.data() || {};
+            setLiveEnabledFields(
+              Array.isArray(orgData.enabledFields) ? orgData.enabledFields : null
+            );
+          } else {
+            setLiveEnabledFields(null);
+          }
           if (!tSnap.empty) {
             loadedTemplates = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
             if (targetOrgId === currentUser?.uid) {
@@ -251,8 +274,10 @@ export default function DataEntryPage() {
   };
 
   const saveRecord = async () => {
-    if (!formData.fullName.trim() || !formData.idNumber.trim()) {
-      showToast('Full Name and ID Number are mandatory.', 'error');
+    const needName = isFieldEnabled('fullName');
+    const needId = isFieldEnabled('idNumber');
+    if ((needName && !formData.fullName.trim()) || (needId && !formData.idNumber.trim())) {
+      showToast('Please fill in the required identity fields.', 'error');
       return null;
     }
 
@@ -527,6 +552,22 @@ export default function DataEntryPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Form: All Sections in One Single Continuous View (7 Cols) */}
         <div className="lg:col-span-7 space-y-6">
+          {isSuperAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-950/30 border border-purple-500/30 rounded-2xl px-4 py-2.5 text-xs">
+              <span className="text-purple-200">
+                Super Admin Mode: <strong>{activeOrgEnabledFields.length}</strong> fields enabled for{' '}
+                <span className="text-white font-semibold">{targetOrgObj?.name || 'Organization'}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAdminPreviewRestricted((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 text-purple-200 border border-purple-500/40 text-[11px] font-semibold"
+              >
+                {adminPreviewRestricted ? 'Show All 33 Fields (Admin)' : 'Preview User Restricted View'}
+              </button>
+            </div>
+          )}
+
           {/* SECTION 0: DEPARTMENT TEMPLATE SELECTOR */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 shadow-xl space-y-3">
             <div className="flex items-center justify-between">
@@ -557,6 +598,16 @@ export default function DataEntryPage() {
           </div>
 
           {/* SECTION 1: PRIMARY IDENTITY & PHOTO */}
+          {anyFieldEnabled([
+            'photoUrl',
+            'fullName',
+            'nameBangla',
+            'idNumber',
+            'nationalId',
+            'gender',
+            'dateOfBirth',
+            'bloodGroup',
+          ]) && (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
               <div className="p-2 rounded-xl bg-indigo-600/15 text-indigo-400">
@@ -569,6 +620,7 @@ export default function DataEntryPage() {
             </div>
 
             {/* Photo Upload & Preview Bar */}
+            {isFieldEnabled('photoUrl') && (
             <div className="p-4 bg-slate-800/40 border border-slate-800 rounded-2xl flex items-center gap-4">
               <div className="relative w-20 h-24 rounded-xl bg-slate-800 border border-slate-700 overflow-hidden shrink-0 group">
                 {formData.photoUrl ? (
@@ -617,8 +669,11 @@ export default function DataEntryPage() {
                 </div>
               </div>
             </div>
+            )}
 
+            {anyFieldEnabled(['fullName', 'nameBangla']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('fullName') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Full Name (English) <span className="text-red-400">*</span>
@@ -632,7 +687,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 focus:border-indigo-500 font-medium"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('nameBangla') && (
               <div>
                 <label className="block text-indigo-300 font-medium mb-1 flex items-center justify-between">
                   <span>পূর্ণ নাম (বাংলায়) / Bangla Name</span>
@@ -647,9 +704,13 @@ export default function DataEntryPage() {
                   style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['idNumber', 'nationalId']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('idNumber') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   ID / Badge / Roll Number <span className="text-red-400">*</span>
@@ -663,7 +724,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 font-mono focus:border-indigo-500"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('nationalId') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   National ID / Passport / NID No
@@ -676,9 +739,13 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 font-mono"
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['gender', 'dateOfBirth', 'bloodGroup']) && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {isFieldEnabled('gender') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Gender / লিঙ্গ</label>
                 <select
@@ -692,7 +759,9 @@ export default function DataEntryPage() {
                   <option value="Other">Other / অন্যান্য</option>
                 </select>
               </div>
+              )}
 
+              {isFieldEnabled('dateOfBirth') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Date of Birth / জন্ম তারিখ</label>
                 <input
@@ -702,7 +771,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('bloodGroup') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Blood Group / রক্তের গ্রুপ</label>
                 <select
@@ -721,10 +792,22 @@ export default function DataEntryPage() {
                   <option value="AB-">AB-</option>
                 </select>
               </div>
+              )}
             </div>
+            )}
           </div>
+          )}
 
           {/* SECTION 2: FAMILY & BANGLA BIODATA */}
+          {anyFieldEnabled([
+            'fatherName',
+            'motherName',
+            'spouseName',
+            'maritalStatus',
+            'religion',
+            'district',
+            'nationality',
+          ]) && (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
               <div className="p-2 rounded-xl bg-amber-500/15 text-amber-400">
@@ -736,7 +819,9 @@ export default function DataEntryPage() {
               </div>
             </div>
 
+            {anyFieldEnabled(['fatherName', 'motherName']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('fatherName') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Father&apos;s Name / পিতার নাম
@@ -750,7 +835,9 @@ export default function DataEntryPage() {
                   style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
                 />
               </div>
+              )}
 
+              {isFieldEnabled('motherName') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Mother&apos;s Name / মাতার নাম
@@ -764,9 +851,13 @@ export default function DataEntryPage() {
                   style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['spouseName', 'maritalStatus']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('spouseName') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Spouse&apos;s Name / স্বামী বা স্ত্রীর নাম (Optional)
@@ -780,7 +871,9 @@ export default function DataEntryPage() {
                   style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}
                 />
               </div>
+              )}
 
+              {isFieldEnabled('maritalStatus') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Marital Status / বৈবাহিক অবস্থা</label>
                 <select
@@ -795,9 +888,13 @@ export default function DataEntryPage() {
                   <option value="Widowed">Widowed / বিধবা বা বিপত্নীক</option>
                 </select>
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['religion', 'district', 'nationality']) && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {isFieldEnabled('religion') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Religion / ধর্ম</label>
                 <select
@@ -813,7 +910,9 @@ export default function DataEntryPage() {
                   <option value="Other">Other / অন্যান্য</option>
                 </select>
               </div>
+              )}
 
+              {isFieldEnabled('district') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Home District / নিজ জেলা</label>
                 <input
@@ -824,7 +923,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('nationality') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Nationality / জাতীয়তা</label>
                 <input
@@ -834,10 +935,22 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
             </div>
+            )}
           </div>
+          )}
 
           {/* SECTION 3: ORGANIZATION & ACADEMIC */}
+          {anyFieldEnabled([
+            'department',
+            'designation',
+            'roleType',
+            'campus',
+            'reportingManager',
+            'joiningDate',
+            'validThru',
+          ]) && (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
               <div className="p-2 rounded-xl bg-blue-500/15 text-blue-400">
@@ -849,7 +962,9 @@ export default function DataEntryPage() {
               </div>
             </div>
 
+            {anyFieldEnabled(['department', 'designation']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('department') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Department / Faculty / Stream
@@ -862,7 +977,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('designation') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Designation / Role / Class / Grade
@@ -875,9 +992,13 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['roleType', 'campus', 'reportingManager']) && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {isFieldEnabled('roleType') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Role Type</label>
                 <select
@@ -893,7 +1014,9 @@ export default function DataEntryPage() {
                   <option value="Visitor">Temporary Visitor</option>
                 </select>
               </div>
+              )}
 
+              {isFieldEnabled('campus') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Campus / Branch Location</label>
                 <input
@@ -904,7 +1027,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('reportingManager') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Reporting Manager / Advisor</label>
                 <input
@@ -915,9 +1040,13 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['joiningDate', 'validThru']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('joiningDate') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Joining / Admission Date
@@ -929,7 +1058,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('validThru') && (
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-slate-300 font-medium">
@@ -963,10 +1094,21 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
             </div>
+            )}
           </div>
+          )}
 
           {/* SECTION 4: CONTACT & EMERGENCY */}
+          {anyFieldEnabled([
+            'phone',
+            'email',
+            'emergencyContactName',
+            'emergencyContactRelation',
+            'emergencyPhone',
+            'address',
+          ]) && (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
               <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400">
@@ -978,7 +1120,9 @@ export default function DataEntryPage() {
               </div>
             </div>
 
+            {anyFieldEnabled(['phone', 'email']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('phone') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Personal Phone / Mobile</label>
                 <input
@@ -989,7 +1133,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 font-mono"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('email') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Email Address</label>
                 <input
@@ -1000,15 +1146,23 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200"
                 />
               </div>
+              )}
             </div>
+            )}
 
             {/* Emergency sub-box */}
+            {anyFieldEnabled([
+              'emergencyContactName',
+              'emergencyContactRelation',
+              'emergencyPhone',
+            ]) && (
             <div className="p-4 bg-slate-800/30 border border-slate-800 rounded-2xl space-y-3">
               <h4 className="font-semibold text-red-400 text-[11px] uppercase tracking-wider">
                 Emergency Contact Person
               </h4>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {isFieldEnabled('emergencyContactName') && (
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">Contact Name</label>
                   <input
@@ -1019,7 +1173,9 @@ export default function DataEntryPage() {
                     className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200"
                   />
                 </div>
+                )}
 
+                {isFieldEnabled('emergencyContactRelation') && (
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">Relationship</label>
                   <input
@@ -1030,7 +1186,9 @@ export default function DataEntryPage() {
                     className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200"
                   />
                 </div>
+                )}
 
+                {isFieldEnabled('emergencyPhone') && (
                 <div>
                   <label className="block text-slate-300 font-medium mb-1">Emergency Phone</label>
                   <input
@@ -1041,9 +1199,12 @@ export default function DataEntryPage() {
                     className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 font-mono"
                   />
                 </div>
+                )}
               </div>
             </div>
+            )}
 
+            {isFieldEnabled('address') && (
             <div>
               <label className="block text-slate-300 font-medium mb-1">
                 Residential Address / স্থায়ী ঠিকানা
@@ -1056,9 +1217,12 @@ export default function DataEntryPage() {
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 resize-none"
               />
             </div>
+            )}
           </div>
+          )}
 
           {/* SECTION 5: SECURITY, CHIP & INTERNAL REMARKS */}
+          {anyFieldEnabled(['rfid', 'barcodePayload', 'status', 'printStatus', 'notes']) && (
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-5 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-800">
               <div className="p-2 rounded-xl bg-purple-500/15 text-purple-400">
@@ -1070,7 +1234,9 @@ export default function DataEntryPage() {
               </div>
             </div>
 
+            {anyFieldEnabled(['rfid', 'barcodePayload']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('rfid') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   RFID / Smart Chip UID
@@ -1083,7 +1249,9 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 font-mono"
                 />
               </div>
+              )}
 
+              {isFieldEnabled('barcodePayload') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">
                   Barcode / QR Payload Override
@@ -1096,9 +1264,13 @@ export default function DataEntryPage() {
                   className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 font-mono"
                 />
               </div>
+              )}
             </div>
+            )}
 
+            {anyFieldEnabled(['status', 'printStatus']) && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {isFieldEnabled('status') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Credential Status</label>
                 <select
@@ -1111,7 +1283,9 @@ export default function DataEntryPage() {
                   <option value="suspended">Suspended</option>
                 </select>
               </div>
+              )}
 
+              {isFieldEnabled('printStatus') && (
               <div>
                 <label className="block text-slate-300 font-medium mb-1">Print Status</label>
                 <select
@@ -1123,8 +1297,11 @@ export default function DataEntryPage() {
                   <option value="printed">Already Printed</option>
                 </select>
               </div>
+              )}
             </div>
+            )}
 
+            {isFieldEnabled('notes') && (
             <div>
               <label className="block text-slate-300 font-medium mb-1">
                 Internal Remarks & Medical / Access Notes
@@ -1137,7 +1314,9 @@ export default function DataEntryPage() {
                 className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 resize-none"
               />
             </div>
+            )}
           </div>
+          )}
 
           {/* Action Buttons Bottom */}
           <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 sm:gap-3 pt-2">

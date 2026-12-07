@@ -793,6 +793,38 @@ export function AuthProvider({ children }) {
     }
   };
 
+  /**
+   * Super Admin: Update visible/enabled data entry fields list for a specific organization
+   */
+  const updateEnabledFieldsForOrg = async (orgId, enabledFields) => {
+    const sanitized = Array.isArray(enabledFields) ? Array.from(new Set(enabledFields)) : [];
+    const updated = allOrganizations.map((org) =>
+      org.id === orgId ? { ...org, enabledFields: sanitized } : org
+    );
+    setAllOrganizations(updated);
+    localStorage.setItem(LOCAL_STORAGE_KEY_ALL_ORGS, JSON.stringify(updated));
+
+    if (organization?.id === orgId) {
+      const nextOrg = { ...organization, enabledFields: sanitized };
+      setOrganization(nextOrg);
+      localStorage.setItem(LOCAL_STORAGE_KEY_ORG, JSON.stringify(nextOrg));
+    }
+
+    if (isFirebaseConfigured && db) {
+      try {
+        const orgRef = doc(db, 'organizations', orgId);
+        await setDoc(
+          orgRef,
+          { enabledFields: sanitized, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Failed to update enabledFields in firestore:', err);
+        throw err;
+      }
+    }
+  };
+
   const isSuperAdmin =
     currentUser?.role === 'superadmin' ||
     currentUser?.email?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
@@ -814,6 +846,7 @@ export function AuthProvider({ children }) {
     updateOrganizationProfile,
     updateCompanyInfo,
     toggleDesignerForOrg,
+    updateEnabledFieldsForOrg,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
