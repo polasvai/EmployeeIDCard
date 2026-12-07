@@ -9,7 +9,11 @@ import {
   collection,
   getDocs,
   doc,
+  setDoc,
+  deleteDoc,
+  arrayRemove,
   writeBatch,
+  serverTimestamp,
 } from 'firebase/firestore';
 import {
   ShieldCheck,
@@ -44,6 +48,8 @@ import {
   Palette,
   Star,
   Share2,
+  Link2,
+  Trash2,
 } from 'lucide-react';
 
 const LOCAL_STORAGE_KEY_RECORDS = 'id_studio_records';
@@ -94,6 +100,7 @@ export default function SuperAdminPage() {
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false);
   const [printTargetCards, setPrintTargetCards] = useState([]);
   const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
+  const [liveShareGrants, setLiveShareGrants] = useState([]);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [shareSourceOrgId, setShareSourceOrgId] = useState('');
   const [sharePreselectedRecords, setSharePreselectedRecords] = useState([]);
@@ -114,12 +121,14 @@ export default function SuperAdminPage() {
         const orgsSnap = await getDocs(orgsCol);
         let allRecs = [];
         const tplMapByOrg = {};
+        const grantsList = [];
         await Promise.all(
           orgsSnap.docs.map(async (orgDoc) => {
             const orgData = orgDoc.data();
-            const [recsSnap, tplsSnap] = await Promise.all([
+            const [recsSnap, tplsSnap, grantsSnap] = await Promise.all([
               getDocs(collection(db, 'organizations', orgDoc.id, 'records')),
               getDocs(collection(db, 'organizations', orgDoc.id, 'templates')).catch(() => null),
+              getDocs(collection(db, 'organizations', orgDoc.id, 'sharedAccess')).catch(() => null),
             ]);
             recsSnap.docs.forEach((d) => {
               allRecs.push({
@@ -132,9 +141,20 @@ export default function SuperAdminPage() {
             if (tplsSnap && !tplsSnap.empty) {
               tplMapByOrg[orgDoc.id] = tplsSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
             }
+            if (grantsSnap && !grantsSnap.empty) {
+              grantsSnap.docs.forEach((gd) => {
+                grantsList.push({
+                  id: gd.id,
+                  targetOrgId: orgDoc.id,
+                  targetEmail: gd.data()?.targetEmail || orgData.ownerEmail || orgDoc.id,
+                  ...gd.data(),
+                });
+              });
+            }
           })
         );
         setOrgTemplatesMap(tplMapByOrg);
+        setLiveShareGrants(grantsList);
         setRecords(allRecs);
         localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(allRecs));
         return;
@@ -173,6 +193,52 @@ export default function SuperAdminPage() {
       showToast('Synced live users, organizations, and card records from Firestore.');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleRevokeLiveShare = async (grant) => {
+    if (
+      !window.confirm(
+        `Revoke live shared access from ${grant.sourceEmail || grant.sourceOrgId} for ${grant.targetEmail || grant.targetOrgId}?`
+      )
+    ) {
+      return;
+    }
+    try {
+      if (isFirebaseConfigured && db) {
+        const targetUid = grant.targetUid || grant.targetOrgId;
+        await deleteDoc(
+          doc(db, 'organizations', grant.targetOrgId, 'sharedAccess', grant.sourceOrgId)
+        );
+        await setDoc(
+          doc(db, 'organizations', grant.sourceOrgId),
+          {
+            sharedWithUids: arrayRemove(targetUid),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
+
+        if (grant.scope === 'selected' && Array.isArray(grant.recordIds) && grant.recordIds.length > 0) {
+          const CHUNK = 400;
+          for (let b = 0; b < Math.ceil(grant.recordIds.length / CHUNK); b++) {
+            const batch = writeBatch(db);
+            grant.recordIds.slice(b * CHUNK, (b + 1) * CHUNK).forEach((recId) => {
+              batch.set(
+                doc(db, 'organizations', grant.sourceOrgId, 'records', recId),
+                { sharedWithUids: arrayRemove(targetUid) },
+                { merge: true }
+              );
+            });
+            await batch.commit();
+          }
+        }
+      }
+      await handleRefreshAll();
+      showToast('Live shared access revoked.');
+    } catch (err) {
+      console.error('Revoke live share error:', err);
+      showToast('Failed to revoke share access.');
     }
   };
 
@@ -1321,6 +1387,56 @@ export default function SuperAdminPage() {
               </tbody>
             </table>
           </div>
+
+          {/* Active Live Collaborative Shares Section */}
+          {liveShareGrants.length > 0 && (
+            <div className="p-5 border-t border-slate-800 bg-slate-950/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-semibold text-indigo-300 text-xs uppercase tracking-wider flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-indigo-400" />
+                  <span>Active Live Shared Access Grants ({liveShareGrants.length})</span>
+                </h4>
+                <span className="text-[11px] text-slate-400">
+                  Both users view &amp; edit the same live records without copying
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                {liveShareGrants.map((grant) => (
+                  <div
+                    key={`${grant.targetOrgId}_${grant.sourceOrgId}`}
+                    className="flex items-center justify-between gap-3 bg-slate-900 border border-indigo-500/30 rounded-xl p-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-semibold text-slate-100 truncate">
+                        {grant.sourceEmail || grant.sourceOrgName || grant.sourceOrgId}{' '}
+                        <span className="text-indigo-400">➔</span>{' '}
+                        {grant.targetEmail || grant.targetOrgId}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Scope:{' '}
+                        <strong className="text-emerald-300">
+                          {grant.scope === 'all'
+                            ? 'All Records (Live Sync)'
+                            : `${grant.recordIds?.length || 0} Specific Records`}
+                        </strong>{' '}
+                        &bull; Permission: Read &amp; Edit
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeLiveShare(grant)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-[11px] font-semibold flex items-center gap-1 shrink-0"
+                      title="Revoke live shared access"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Revoke</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1606,7 +1722,9 @@ export default function SuperAdminPage() {
           setSelectedIds([]);
           await handleRefreshAll();
           showToast(
-            `${mode === 'move' ? 'Transferred' : 'Shared'} ${count} record(s) from ${sourceLabel} to ${targetLabel}!`
+            mode === 'live'
+              ? `Live shared access granted for ${count} record(s) from ${sourceLabel} to ${targetLabel}!`
+              : `${mode === 'move' ? 'Transferred' : 'Copied'} ${count} record(s) from ${sourceLabel} to ${targetLabel}!`
           );
         }}
       />

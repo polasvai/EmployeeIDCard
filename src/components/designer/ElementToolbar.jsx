@@ -10,10 +10,68 @@ import {
   Minus,
 } from 'lucide-react';
 
+const DYNAMIC_FIELD_GROUPS = [
+  {
+    title: 'Identity & Bangla Bio',
+    fields: [
+      { key: 'fullName', label: '{{fullName}}', fallback: 'FULL NAME', prefix: '' },
+      {
+        key: 'nameBangla',
+        label: '{{nameBangla}} (বাংলা নাম)',
+        fallback: 'পূর্ণ নাম (বাংলা)',
+        prefix: '',
+        fontFamily: 'Noto Sans Bengali',
+        highlight: true,
+      },
+      { key: 'idNumber', label: '{{idNumber}}', fallback: 'EMP-1001', prefix: 'ID: ' },
+      { key: 'bloodGroup', label: '{{bloodGroup}}', fallback: 'O+', prefix: 'BLOOD: ' },
+      { key: 'gender', label: '{{gender}}', fallback: 'MALE', prefix: 'GEN: ' },
+      { key: 'dateOfBirth', label: '{{dateOfBirth}}', fallback: '1998-05-12', prefix: 'DOB: ' },
+      { key: 'nationalId', label: '{{nationalId}}', fallback: 'NID-98214', prefix: 'NID: ' },
+      { key: 'nationality', label: '{{nationality}}', fallback: 'Bangladeshi', prefix: 'NAT: ' },
+      { key: 'religion', label: '{{religion}}', fallback: 'Islam', prefix: 'Religion: ' },
+      { key: 'district', label: '{{district}}', fallback: 'Dhaka', prefix: 'DIST: ' },
+    ],
+  },
+  {
+    title: 'Family Details',
+    fields: [
+      { key: 'fatherName', label: '{{fatherName}} (পিতার নাম)', fallback: 'Father Name', prefix: 'Father: ' },
+      { key: 'motherName', label: '{{motherName}} (মাতার নাম)', fallback: 'Mother Name', prefix: 'Mother: ' },
+      { key: 'spouseName', label: '{{spouseName}}', fallback: 'Spouse Name', prefix: 'Spouse: ' },
+      { key: 'maritalStatus', label: '{{maritalStatus}}', fallback: 'Single', prefix: '' },
+    ],
+  },
+  {
+    title: 'Organization / Role',
+    fields: [
+      { key: 'department', label: '{{department}}', fallback: 'Department', prefix: 'DEPT: ' },
+      { key: 'designation', label: '{{designation}}', fallback: 'Designation / Role', prefix: '' },
+      { key: 'roleType', label: '{{roleType}}', fallback: 'Full-Time Staff', prefix: '' },
+      { key: 'campus', label: '{{campus}}', fallback: 'Main Campus', prefix: 'CAMPUS: ' },
+      { key: 'reportingManager', label: '{{reportingManager}}', fallback: 'Supervisor', prefix: 'REP: ' },
+      { key: 'joiningDate', label: '{{joiningDate}}', fallback: '2023-01-15', prefix: 'JOINED: ' },
+      { key: 'validThru', label: '{{validThru}}', fallback: '2028-12-31', prefix: 'EXP: ' },
+    ],
+  },
+  {
+    title: 'Contact & Emergency',
+    fields: [
+      { key: 'phone', label: '{{phone}}', fallback: '+880 1700-000000', prefix: 'TEL: ' },
+      { key: 'email', label: '{{email}}', fallback: 'user@domain.com', prefix: '' },
+      { key: 'emergencyContactName', label: '{{emergencyContactName}}', fallback: 'Guardian Name', prefix: 'CONTACT: ' },
+      { key: 'emergencyContactRelation', label: '{{emergencyContactRelation}}', fallback: 'Father', prefix: 'REL: ' },
+      { key: 'emergencyPhone', label: '{{emergencyPhone}}', fallback: '+880 1700-000999', prefix: 'EMERGENCY: ' },
+      { key: 'address', label: '{{address}}', fallback: 'Dhaka, Bangladesh', prefix: '' },
+      { key: 'rfid', label: '{{rfid}}', fallback: 'RFID-881920', prefix: 'CHIP: ' },
+    ],
+  },
+];
+
 export default function ElementToolbar({ onAddElement, orientation }) {
   const isLandscape = orientation !== 'portrait';
   const [dynamicOpen, setDynamicOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({ top: 120, left: 16 });
+  const [menuPos, setMenuPos] = useState({ top: 120, left: 16, maxHeight: 420 });
   const btnRef = useRef(null);
   const menuRef = useRef(null);
 
@@ -23,10 +81,14 @@ export default function ElementToolbar({ onAddElement, orientation }) {
     const updatePosition = () => {
       if (btnRef.current) {
         const rect = btnRef.current.getBoundingClientRect();
-        const maxLeft = Math.max(8, window.innerWidth - 260);
+        const menuWidth = 272;
+        const maxLeft = Math.max(8, window.innerWidth - menuWidth - 8);
+        const top = rect.bottom + 6;
+        const maxHeight = Math.min(460, Math.max(200, window.innerHeight - top - 16));
         setMenuPos({
-          top: rect.bottom + 6,
+          top,
           left: Math.min(Math.max(8, rect.left), maxLeft),
+          maxHeight,
         });
       }
     };
@@ -45,13 +107,11 @@ export default function ElementToolbar({ onAddElement, orientation }) {
     };
 
     window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('touchstart', handleClickOutside);
 
     return () => {
       window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('touchstart', handleClickOutside);
     };
@@ -196,26 +256,26 @@ export default function ElementToolbar({ onAddElement, orientation }) {
   };
 
   return (
-    <div className="bg-slate-900 border-b border-slate-800 p-2 sm:p-3 flex items-center gap-1.5 sm:gap-2 text-xs overflow-x-auto no-scrollbar whitespace-nowrap shrink-0">
-      <span className="text-slate-400 font-semibold uppercase tracking-wider text-[11px] mr-1">
-        Add Element:
-      </span>
+    <>
+      <div className="bg-slate-900 border-b border-slate-800 p-2 sm:p-3 flex items-center gap-1.5 sm:gap-2 text-xs overflow-x-auto no-scrollbar whitespace-nowrap shrink-0">
+        <span className="text-slate-400 font-semibold uppercase tracking-wider text-[11px] mr-1">
+          Add Element:
+        </span>
 
-      <button
-        onClick={handleAddText}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-      >
-        <Type className="w-3.5 h-3.5 text-indigo-400" />
-        <span>Static Text</span>
-      </button>
+        <button
+          onClick={handleAddText}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+        >
+          <Type className="w-3.5 h-3.5 text-indigo-400" />
+          <span>Static Text</span>
+        </button>
 
-      {/* Dynamic Field Dropdown / Fixed Overlay Menu (never clipped by overflow-x-auto or hidden behind canvas) */}
-      <div className="relative shrink-0">
+        {/* Dynamic Field Dropdown Trigger */}
         <button
           ref={btnRef}
           type="button"
           onClick={() => setDynamicOpen((v) => !v)}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-colors ${
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border transition-colors shrink-0 ${
             dynamicOpen
               ? 'bg-indigo-600 text-white border-indigo-400 shadow-lg shadow-indigo-600/30'
               : 'bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border-indigo-500/30'
@@ -225,218 +285,95 @@ export default function ElementToolbar({ onAddElement, orientation }) {
           <span>Dynamic Field &#9662;</span>
         </button>
 
-        {dynamicOpen && (
-          <div
-            ref={menuRef}
-            style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px` }}
-            className="fixed w-64 max-h-[70vh] overflow-y-auto bg-slate-800 border border-slate-600 rounded-xl shadow-2xl py-2 z-[9999] divide-y divide-slate-700/60 text-xs"
-          >
-          <div className="py-1">
-            <span className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-              Identity & Bangla Bio
-            </span>
-            <button
-              onClick={() => handleAddDynamic('fullName', 'FULL NAME')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;fullName&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('nameBangla', 'পূর্ণ নাম (বাংলা)', '', 'Noto Sans Bengali')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-indigo-300 font-medium"
-            >
-              &#123;&#123;nameBangla&#125;&#125; (বাংলা নাম)
-            </button>
-            <button
-              onClick={() => handleAddDynamic('idNumber', 'EMP-1001', 'ID: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;idNumber&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('fatherName', 'Father Name', 'Father: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;fatherName&#125;&#125; (পিতার নাম)
-            </button>
-            <button
-              onClick={() => handleAddDynamic('motherName', 'Mother Name', 'Mother: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;motherName&#125;&#125; (মাতার নাম)
-            </button>
-            <button
-              onClick={() => handleAddDynamic('bloodGroup', 'O+', 'BLOOD: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;bloodGroup&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('gender', 'MALE', 'GEN: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;gender&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('dateOfBirth', '1998-05-12', 'DOB: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;dateOfBirth&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('nationalId', 'NID-98214', 'NID: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;nationalId&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('religion', 'Islam', 'Religion: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;religion&#125;&#125;
-            </button>
-          </div>
+        <button
+          onClick={handleAddPhoto}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+        >
+          <Image className="w-3.5 h-3.5 text-blue-400" />
+          <span>Photo Frame</span>
+        </button>
 
-          <div className="py-1">
-            <span className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-              Organization / Role
-            </span>
-            <button
-              onClick={() => handleAddDynamic('department', 'Department', 'DEPT: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;department&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('designation', 'Designation / Role')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;designation&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('roleType', 'Full-Time Staff')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;roleType&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('campus', 'Main Campus', 'CAMPUS: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;campus&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('validThru', '2028-12-31', 'EXP: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;validThru&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('joiningDate', '2023-01-15', 'JOINED: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;joiningDate&#125;&#125;
-            </button>
-          </div>
+        <button
+          onClick={handleAddQr}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+        >
+          <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+          <span>QR Code</span>
+        </button>
 
-          <div className="py-1">
-            <span className="px-3 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-              Contact & Emergency
-            </span>
-            <button
-              onClick={() => handleAddDynamic('phone', '+1 555-0192', 'TEL: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;phone&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('email', 'user@domain.com')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;email&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('emergencyPhone', '+1 555-0999', 'EMERGENCY: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;emergencyPhone&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('emergencyContactName', 'Guardian Name', 'CONTACT: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;emergencyContactName&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('address', 'City, State')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;address&#125;&#125;
-            </button>
-            <button
-              onClick={() => handleAddDynamic('rfid', 'RFID-881920', 'CHIP: ')}
-              className="w-full text-left px-3 py-1.5 hover:bg-slate-700 text-slate-200"
-            >
-              &#123;&#123;rfid&#125;&#125;
-            </button>
-          </div>
-        </div>
-        )}
+        <button
+          onClick={handleAddBarcode}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+        >
+          <Barcode className="w-3.5 h-3.5 text-amber-400" />
+          <span>Barcode (1D)</span>
+        </button>
+
+        <div className="h-5 w-px bg-slate-800 mx-1 shrink-0" />
+
+        {/* Shapes */}
+        <button
+          onClick={handleAddRect}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Header / Footer Bar"
+        >
+          <Square className="w-3.5 h-3.5 text-purple-400" />
+          <span>Rect</span>
+        </button>
+
+        <button
+          onClick={handleAddCircle}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Circle Accent"
+        >
+          <Circle className="w-3.5 h-3.5 text-pink-400" />
+          <span>Circle</span>
+        </button>
+
+        <button
+          onClick={handleAddLine}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors shrink-0"
+          title="Divider Line"
+        >
+          <Minus className="w-3.5 h-3.5 text-slate-400" />
+          <span>Line</span>
+        </button>
       </div>
 
-      <button
-        onClick={handleAddPhoto}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-      >
-        <Image className="w-3.5 h-3.5 text-blue-400" />
-        <span>Photo Frame</span>
-      </button>
-
-      <button
-        onClick={handleAddQr}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-      >
-        <QrCode className="w-3.5 h-3.5 text-emerald-400" />
-        <span>QR Code</span>
-      </button>
-
-      <button
-        onClick={handleAddBarcode}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-      >
-        <Barcode className="w-3.5 h-3.5 text-amber-400" />
-        <span>Barcode (1D)</span>
-      </button>
-
-      <div className="h-5 w-px bg-slate-800 mx-1" />
-
-      {/* Shapes */}
-      <button
-        onClick={handleAddRect}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-        title="Header / Footer Bar"
-      >
-        <Square className="w-3.5 h-3.5 text-purple-400" />
-        <span>Rect</span>
-      </button>
-
-      <button
-        onClick={handleAddCircle}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-        title="Circle Accent"
-      >
-        <Circle className="w-3.5 h-3.5 text-pink-400" />
-        <span>Circle</span>
-      </button>
-
-      <button
-        onClick={handleAddLine}
-        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors"
-        title="Divider Line"
-      >
-        <Minus className="w-3.5 h-3.5 text-slate-400" />
-        <span>Line</span>
-      </button>
-    </div>
+      {/* Strictly Vertical Up-Down Dropdown Rendered Outside overflow-x-auto */}
+      {dynamicOpen && (
+        <div
+          ref={menuRef}
+          style={{
+            top: `${menuPos.top}px`,
+            left: `${menuPos.left}px`,
+            maxHeight: `${menuPos.maxHeight}px`,
+          }}
+          className="fixed w-[272px] flex flex-col overflow-y-auto overflow-x-hidden whitespace-normal bg-slate-800 border border-slate-600 rounded-xl shadow-2xl py-2 z-[9999] divide-y divide-slate-700/60 text-xs"
+        >
+          {DYNAMIC_FIELD_GROUPS.map((group) => (
+            <div key={group.title} className="py-1 flex flex-col w-full">
+              <span className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
+                {group.title}
+              </span>
+              {group.fields.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() =>
+                    handleAddDynamic(f.key, f.fallback, f.prefix, f.fontFamily || 'Inter')
+                  }
+                  className={`block w-full text-left px-3 py-1.5 hover:bg-slate-700 transition-colors break-words whitespace-normal leading-snug ${
+                    f.highlight ? 'text-indigo-300 font-medium' : 'text-slate-200'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

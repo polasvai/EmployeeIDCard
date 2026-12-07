@@ -20,6 +20,7 @@ import {
   Check,
   X,
   Share2,
+  Link2,
 } from 'lucide-react';
 
 export default function RecordTable({
@@ -441,12 +442,25 @@ export default function RecordTable({
                           <p className="text-[11px] text-slate-400">
                             {record.customFields?.designation || record.email || 'Member'}
                           </p>
-                          {showOrganization && record.orgName && (
-                            <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-300 border border-purple-500/20 text-[10px] font-medium">
-                              <Building2 className="w-2.5 h-2.5 shrink-0" />
-                              <span className="truncate max-w-[180px]">{record.orgName}</span>
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                            {showOrganization && record.orgName && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-300 border border-purple-500/20 text-[10px] font-medium">
+                                <Building2 className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate max-w-[180px]">{record.orgName}</span>
+                              </span>
+                            )}
+                            {record.isLiveShared && (
+                              <span
+                                title={`Live Shared Access from ${record.sharedOwnerEmail || record.orgName}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-medium"
+                              >
+                                <Link2 className="w-2.5 h-2.5 shrink-0 text-indigo-400" />
+                                <span className="truncate max-w-[190px]">
+                                  Live Shared: {record.sharedOwnerEmail || record.orgName}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </td>

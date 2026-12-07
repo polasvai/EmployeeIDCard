@@ -9,9 +9,17 @@ import {
   Copy,
   MoveRight,
   Search,
+  Link2,
 } from 'lucide-react';
 import { db, isFirebaseConfigured } from '../../config/firebase';
-import { collection, doc, writeBatch, setDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  writeBatch,
+  setDoc,
+  arrayUnion,
+  serverTimestamp,
+} from 'firebase/firestore';
 
 export default function ShareRecordsModal({
   isOpen,
@@ -27,7 +35,7 @@ export default function ShareRecordsModal({
   const [targetOrgId, setTargetOrgId] = useState('');
   const [scope, setScope] = useState('all'); // 'preselected' | 'all' | 'custom'
   const [customSelectedIds, setCustomSelectedIds] = useState([]);
-  const [shareMode, setShareMode] = useState('copy'); // 'copy' | 'move'
+  const [shareMode, setShareMode] = useState('live'); // 'live' | 'copy' | 'move'
   const [targetFilter, setTargetFilter] = useState('');
   const [sourceFilter, setSourceFilter] = useState('');
   const [recordFilter, setRecordFilter] = useState('');
@@ -94,7 +102,7 @@ export default function ShareRecordsModal({
     }
 
     setTargetOrgId('');
-    setShareMode('copy');
+    setShareMode('live');
   }, [isOpen, initialSourceOrgId, preselectedRecords]);
 
   if (!isOpen) return null;
@@ -167,6 +175,7 @@ export default function ShareRecordsModal({
 
     const targetName =
       targetAccount?.orgName || targetAccount?.displayName || targetAccount?.email || targetOrgId;
+    const targetUid = targetAccount?.uid || targetOrgId;
     const sourceLabel =
       sourceAccount?.email || sourceAccount?.orgName || sourceOrgId || 'Source';
     const targetLabel = targetAccount?.email || targetAccount?.orgName || targetOrgId;
@@ -174,6 +183,124 @@ export default function ShareRecordsModal({
     const createdLocalRecords = [];
 
     try {
+      // CASE A: LIVE COLLABORATIVE SHARE (No Copy — Both Users View & Edit Same Data)
+      if (shareMode === 'live') {
+        if (isFirebaseConfigured && db) {
+          // Ensure target organization document exists
+          await setDoc(
+            doc(db, 'organizations', targetOrgId),
+            {
+              name: targetName,
+              ownerUid: targetUid,
+              ownerEmail: targetAccount?.email || '',
+              designerEnabled: true,
+            },
+            { merge: true }
+          ).catch(() => {});
+
+          if (scope === 'all' && sourceOrgId) {
+            setProgressMsg(`Granting live access to all records from ${sourceLabel}...`);
+            // Allow targetUid in source organization's sharedWithUids
+            await setDoc(
+              doc(db, 'organizations', sourceOrgId),
+              {
+                sharedWithUids: arrayUnion(targetUid),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+
+            // Store sharedAccess grant on target user's organization subcollection
+            await setDoc(
+              doc(db, 'organizations', targetOrgId, 'sharedAccess', sourceOrgId),
+              {
+                sourceOrgId,
+                sourceEmail: sourceLabel,
+                sourceOrgName: sourceAccount?.orgName || sourceLabel,
+                targetOrgId,
+                targetUid,
+                targetEmail: targetAccount?.email || targetLabel,
+                scope: 'all',
+                recordIds: [],
+                permission: 'read_write',
+                grantedBySuperAdmin: true,
+                grantedAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              },
+              { merge: true }
+            );
+          } else {
+            // Selected / preselected records: group by source org
+            const byOrg = new Map();
+            recordsToShare.forEach((rec) => {
+              const sOrg = rec.orgId || sourceOrgId;
+              if (!sOrg) return;
+              if (!byOrg.has(sOrg)) byOrg.set(sOrg, []);
+              byOrg.get(sOrg).push(rec);
+            });
+
+            for (const [sOrg, recs] of byOrg.entries()) {
+              const CHUNK_SIZE = 400;
+              for (let b = 0; b < Math.ceil(recs.length / CHUNK_SIZE); b++) {
+                const batch = writeBatch(db);
+                const chunk = recs.slice(b * CHUNK_SIZE, (b + 1) * CHUNK_SIZE);
+                setProgressMsg(
+                  `Granting live edit access (batch ${b + 1}) for ${recs.length} record(s)...`
+                );
+                chunk.forEach((r) => {
+                  batch.set(
+                    doc(db, 'organizations', sOrg, 'records', r.id),
+                    {
+                      sharedWithUids: arrayUnion(targetUid),
+                      updatedAt: serverTimestamp(),
+                    },
+                    { merge: true }
+                  );
+                });
+                await batch.commit();
+              }
+
+              const sOrgAcc = accountOptions.find((a) => a.orgId === sOrg);
+              await setDoc(
+                doc(db, 'organizations', targetOrgId, 'sharedAccess', sOrg),
+                {
+                  sourceOrgId: sOrg,
+                  sourceEmail: sOrgAcc?.email || sourceLabel,
+                  sourceOrgName: sOrgAcc?.orgName || sOrg,
+                  targetOrgId,
+                  targetUid,
+                  targetEmail: targetAccount?.email || targetLabel,
+                  scope: 'selected',
+                  recordIds: arrayUnion(...recs.map((r) => r.id)),
+                  permission: 'read_write',
+                  grantedBySuperAdmin: true,
+                  grantedAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            }
+          }
+        }
+
+        if (onShareComplete) {
+          await onShareComplete({
+            count: recordsToShare.length,
+            mode: 'live',
+            scope,
+            sourceOrgId,
+            targetOrgId,
+            sourceLabel,
+            targetLabel,
+            movedIds: [],
+            createdRecords: [],
+          });
+        }
+        onClose();
+        return;
+      }
+
+      // CASE B: COPY OR TRANSFER / MOVE
       if (isFirebaseConfigured && db) {
         // Ensure target organization document exists
         await setDoc(
@@ -543,10 +670,28 @@ export default function ShareRecordsModal({
             </div>
           </div>
 
-          {/* Step 3: Copy vs Move */}
+          {/* Step 3: Share Type (Live Collaborative vs Copy vs Move) */}
           <div className="bg-slate-800/40 border border-slate-800 rounded-2xl p-4 space-y-2.5">
             <span className="font-semibold text-slate-200 block">3. Sharing Mode</span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShareMode('live')}
+                className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${
+                  shareMode === 'live'
+                    ? 'bg-indigo-600/20 border-indigo-400 text-indigo-100 shadow-md shadow-indigo-600/10'
+                    : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Link2 className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Live Shared Access</p>
+                  <p className="text-[10px] opacity-80 leading-snug mt-0.5">
+                    No copy! Stays on 1st user&apos;s account; both users view &amp; edit the exact same data.
+                  </p>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShareMode('copy')}
@@ -558,9 +703,9 @@ export default function ShareRecordsModal({
               >
                 <Copy className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold">Share Copy (Recommended)</p>
-                  <p className="text-[10px] opacity-80">
-                    Both users keep access to the {recordsToShare.length} record(s).
+                  <p className="font-semibold">Duplicate Copy</p>
+                  <p className="text-[10px] opacity-80 leading-snug mt-0.5">
+                    Copies all {recordsToShare.length} record(s) separately to target user.
                   </p>
                 </div>
               </button>
@@ -577,8 +722,8 @@ export default function ShareRecordsModal({
                 <MoveRight className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold">Transfer / Move</p>
-                  <p className="text-[10px] opacity-80">
-                    Moves records to the target user and removes from source.
+                  <p className="text-[10px] opacity-80 leading-snug mt-0.5">
+                    Moves records to target user and removes from source.
                   </p>
                 </div>
               </button>
@@ -590,10 +735,21 @@ export default function ShareRecordsModal({
             <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>
-                Ready to {shareMode === 'move' ? 'transfer' : 'share'}{' '}
-                <strong>{recordsToShare.length}</strong> record(s) from{' '}
-                <strong>{sourceAccount?.email || sourceAccount?.orgName || 'source'}</strong> to{' '}
-                <strong>{targetAccount?.email || targetAccount?.orgName}</strong>.
+                {shareMode === 'live' ? (
+                  <>
+                    Ready to grant <strong>Live Collaborative View &amp; Edit access</strong> to{' '}
+                    <strong>{recordsToShare.length}</strong> record(s) owned by{' '}
+                    <strong>{sourceAccount?.email || sourceAccount?.orgName || 'source'}</strong> for{' '}
+                    <strong>{targetAccount?.email || targetAccount?.orgName}</strong> (no duplicates created).
+                  </>
+                ) : (
+                  <>
+                    Ready to {shareMode === 'move' ? 'transfer' : 'copy'}{' '}
+                    <strong>{recordsToShare.length}</strong> record(s) from{' '}
+                    <strong>{sourceAccount?.email || sourceAccount?.orgName || 'source'}</strong> to{' '}
+                    <strong>{targetAccount?.email || targetAccount?.orgName}</strong>.
+                  </>
+                )}
               </span>
             </div>
           )}
@@ -623,7 +779,9 @@ export default function ShareRecordsModal({
               <span>
                 {submitting
                   ? 'Processing...'
-                  : `${shareMode === 'move' ? 'Transfer' : 'Share'} ${recordsToShare.length} Record(s)`}
+                  : shareMode === 'live'
+                  ? `Grant Live Share (${recordsToShare.length})`
+                  : `${shareMode === 'move' ? 'Transfer' : 'Copy'} ${recordsToShare.length} Record(s)`}
               </span>
             </button>
           </div>

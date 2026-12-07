@@ -12,10 +12,13 @@ import { db, isFirebaseConfigured } from '../config/firebase';
 import {
   collection,
   getDocs,
+  getDoc,
   doc,
   setDoc,
   deleteDoc,
   writeBatch,
+  query,
+  where,
   serverTimestamp,
 } from 'firebase/firestore';
 import {
@@ -29,6 +32,7 @@ import {
   Building2,
   RefreshCw,
   Share2,
+  Link2,
 } from 'lucide-react';
 import { compressImageFile } from '../utils/imageProcessor';
 import { deletePortraitPhoto } from '../services/storageService';
@@ -60,6 +64,8 @@ export default function RecordsPage() {
   const [activeTemplate, setActiveTemplate] = useState(DEFAULT_TEMPLATE);
   const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
   const [discoveredOrgs, setDiscoveredOrgs] = useState([]);
+  const [liveSharedGrants, setLiveSharedGrants] = useState([]);
+  const [shareFilter, setShareFilter] = useState('all'); // 'all' | 'own' | 'shared'
 
   // Modals
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -193,16 +199,88 @@ export default function RecordsPage() {
         }
 
         try {
-          const recCol = collection(db, 'organizations', currentUser.uid, 'records');
-          const snap = await getDocs(recCol);
-          const list = snap.docs.map((d) => ({
+          const [ownSnap, grantsSnap] = await Promise.all([
+            getDocs(collection(db, 'organizations', currentUser.uid, 'records')),
+            getDocs(collection(db, 'organizations', currentUser.uid, 'sharedAccess')).catch(() => null),
+          ]);
+
+          const ownList = ownSnap.docs.map((d) => ({
             id: d.id,
             orgId: currentUser.uid,
             orgName: organization?.name || 'My Organization',
+            isLiveShared: false,
             ...d.data(),
           }));
-          setRecords(list);
-          localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(list));
+
+          const grants = grantsSnap
+            ? grantsSnap.docs.map((g) => ({ id: g.id, ...g.data() })).filter((g) => g.sourceOrgId)
+            : [];
+          setLiveSharedGrants(grants);
+
+          const sharedRecordsAll = [];
+          const extraTplMap = { [currentUser.uid]: loadedTemplates };
+          const extraOrgs = [
+            {
+              id: currentUser.uid,
+              name: organization?.name || 'My Organization',
+              defaultTemplateId: organization?.defaultTemplateId || '',
+            },
+          ];
+
+          if (grants.length > 0) {
+            await Promise.all(
+              grants.map(async (grant) => {
+                const sOrgId = grant.sourceOrgId;
+                try {
+                  const recQuery =
+                    grant.scope === 'all'
+                      ? collection(db, 'organizations', sOrgId, 'records')
+                      : query(
+                          collection(db, 'organizations', sOrgId, 'records'),
+                          where('sharedWithUids', 'array-contains', currentUser.uid)
+                        );
+
+                  const [sRecSnap, sTplSnap, sOrgSnap] = await Promise.all([
+                    getDocs(recQuery),
+                    getDocs(collection(db, 'organizations', sOrgId, 'templates')).catch(() => null),
+                    getDoc(doc(db, 'organizations', sOrgId)).catch(() => null),
+                  ]);
+
+                  const sOrgData = sOrgSnap && sOrgSnap.exists() ? sOrgSnap.data() : {};
+                  const sOrgName = grant.sourceOrgName || sOrgData.name || grant.sourceEmail || sOrgId;
+
+                  if (sTplSnap && !sTplSnap.empty) {
+                    extraTplMap[sOrgId] = sTplSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
+                  }
+                  extraOrgs.push({
+                    id: sOrgId,
+                    name: sOrgName,
+                    defaultTemplateId: sOrgData.defaultTemplateId || '',
+                  });
+
+                  sRecSnap.docs.forEach((d) => {
+                    sharedRecordsAll.push({
+                      id: d.id,
+                      orgId: sOrgId,
+                      orgName: sOrgName,
+                      isLiveShared: true,
+                      sharedOwnerEmail: grant.sourceEmail || sOrgData.ownerEmail || sOrgName,
+                      ...d.data(),
+                    });
+                  });
+                } catch (gErr) {
+                  console.warn(`Live shared read notice for ${sOrgId}:`, gErr.message);
+                }
+              })
+            );
+          }
+
+          setOrgTemplatesMap(extraTplMap);
+          setDiscoveredOrgs(extraOrgs);
+
+          const combinedList = [...ownList, ...sharedRecordsAll];
+          setRecords(combinedList);
+          localStorage.setItem(LOCAL_STORAGE_KEY_RECORDS, JSON.stringify(combinedList));
           setLoading(false);
           return;
         } catch (e) {
@@ -536,6 +614,10 @@ export default function RecordsPage() {
   const visibleRecords =
     isSuperAdmin && selectedCompanyId && selectedCompanyId !== 'all'
       ? records.filter((r) => r.orgId === selectedCompanyId)
+      : !isSuperAdmin && shareFilter === 'own'
+      ? records.filter((r) => !r.isLiveShared)
+      : !isSuperAdmin && shareFilter === 'shared'
+      ? records.filter((r) => r.isLiveShared)
       : records;
 
   const targetActiveOrgId =
@@ -625,6 +707,53 @@ export default function RecordsPage() {
           </button>
         </div>
       </div>
+
+      {/* Regular User Live Shared Filter Bar (shown when user has shared access grants) */}
+      {!isSuperAdmin && liveSharedGrants.length > 0 && (
+        <div className="bg-slate-900/90 border border-indigo-500/30 rounded-2xl p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-lg">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-indigo-300 font-semibold">
+              <Link2 className="w-4 h-4 text-indigo-400" />
+              <span>Shared Access Active:</span>
+            </span>
+            <span className="text-slate-300">
+              You can view &amp; edit{' '}
+              <strong>{records.filter((r) => r.isLiveShared).length}</strong> live shared record(s)
+              {liveSharedGrants[0]?.sourceEmail ? ` from ${liveSharedGrants[0].sourceEmail}` : ''}. Changes update both accounts.
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-slate-800 p-1 rounded-xl border border-slate-700">
+            <button
+              type="button"
+              onClick={() => setShareFilter('all')}
+              className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                shareFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              All ({records.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareFilter('own')}
+              className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                shareFilter === 'own' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              My Records ({records.filter((r) => !r.isLiveShared).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShareFilter('shared')}
+              className={`px-3 py-1 rounded-lg font-medium transition-colors ${
+                shareFilter === 'shared' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Shared With Me ({records.filter((r) => r.isLiveShared).length})
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Super Admin Company Selection & All Records Loader Bar */}
       {isSuperAdmin && (

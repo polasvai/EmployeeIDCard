@@ -24,7 +24,22 @@ service cloud.firestore {
     //
     // Collection: organizations
     // Document ID: {orgId} (Organization / Owner UID)
-    // Subcollections: records, templates, settings
+    // Fields:
+    //   - name: string (optional, max 200 chars)
+    //   - ownerUid: string (optional, immutable once set by non-superadmin, max 128 chars)
+    //   - ownerEmail: string (optional, max 254 chars)
+    //   - ownerName: string (optional, max 120 chars)
+    //   - ownerPhotoUrl: string | null (optional, max 2048 chars)
+    //   - designerEnabled: bool (optional, managed by Super Admin on updates)
+    //   - defaultTemplateId: string (optional, max 128 chars)
+    //   - sharedWithUids: list (optional, max 200 UIDs, managed by Super Admin)
+    //   - sharedGrants: list | map (optional, max 200 entries, managed by Super Admin)
+    //   - createdAt, updatedAt, lastLoginAt: timestamp | string | null (optional)
+    // Subcollections:
+    //   - records/{recordId}: ID card holder records (supports org-wide & record-level sharedWithUids)
+    //   - templates/{docId}: ID card designer templates (readable by org-wide shared users)
+    //   - settings/{docId}: companyInfo / ownerProfile (readable by org-wide shared users)
+    //   - sharedAccess/{docId}: live sharing grant metadata (readable by owner, writable by Super Admin)
     //
     // Collection: public_cards
     // Document ID: {cardId} (Publicly verifiable ID card record)
@@ -100,6 +115,53 @@ service cloud.firestore {
         (data[field] is string && data[field].size() <= 64);
     }
 
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidOptionalMap(data, field, maxKeys) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is map && data[field].keys().size() <= maxKeys);
+    }
+
+    function isValidOptionalListOrMap(data, field, maxSize) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is list && data[field].size() <= maxSize) ||
+        (data[field] is map && data[field].keys().size() <= maxSize);
+    }
+
+    // Check if authenticated user has org-wide live collaborative access on /organizations/{orgId}
+    function isSharedWithOrg(orgId) {
+      return isAuthenticated() &&
+        resource != null &&
+        ('sharedWithUids' in resource.data) &&
+        (resource.data.sharedWithUids is list) &&
+        (request.auth.uid in resource.data.sharedWithUids);
+    }
+
+    // Check if authenticated user has org-wide live collaborative access from a subcollection under /organizations/{orgId}
+    function isOrgSharedForSubcollection(orgId) {
+      let orgPath = /databases/$(database)/documents/organizations/$(orgId);
+      return isAuthenticated() &&
+        exists(orgPath) &&
+        ('sharedWithUids' in get(orgPath).data) &&
+        (get(orgPath).data.sharedWithUids is list) &&
+        (request.auth.uid in get(orgPath).data.sharedWithUids);
+    }
+
+    // Check if authenticated user has record-level live collaborative access on /organizations/{orgId}/records/{recordId}
+    function isSharedWithRecord() {
+      return isAuthenticated() &&
+        resource != null &&
+        ('sharedWithUids' in resource.data) &&
+        (resource.data.sharedWithUids is list) &&
+        (request.auth.uid in resource.data.sharedWithUids);
+    }
+
     // ===============================================================
     // Domain Validators
     // ===============================================================
@@ -139,6 +201,90 @@ service cloud.firestore {
         (!('createdAt' in resource.data) || ('createdAt' in request.resource.data && request.resource.data.createdAt == resource.data.createdAt));
     }
 
+    function isValidOrganization(data) {
+      return isValidOptionalString(data, 'name', 0, 200) &&
+        isValidOptionalString(data, 'nameBangla', 0, 200) &&
+        isValidOptionalString(data, 'tagline', 0, 300) &&
+        isValidOptionalString(data, 'taglineBangla', 0, 300) &&
+        isValidOptionalString(data, 'shortCode', 0, 32) &&
+        isValidOptionalString(data, 'logoUrl', 0, 500000) &&
+        isValidOptionalString(data, 'address', 0, 500) &&
+        isValidOptionalString(data, 'addressBangla', 0, 500) &&
+        isValidOptionalString(data, 'phone', 0, 64) &&
+        isValidOptionalString(data, 'email', 0, 254) &&
+        isValidOptionalString(data, 'website', 0, 500) &&
+        isValidOptionalString(data, 'signatoryName', 0, 120) &&
+        isValidOptionalString(data, 'signatoryTitle', 0, 120) &&
+        isValidOptionalString(data, 'signatorySignatureUrl', 0, 500000) &&
+        isValidOptionalString(data, 'ownerUid', 0, 128) &&
+        isValidOptionalString(data, 'ownerEmail', 0, 254) &&
+        isValidOptionalString(data, 'ownerName', 0, 120) &&
+        isValidOptionalString(data, 'ownerPhotoUrl', 0, 2048) &&
+        isValidOptionalBool(data, 'designerEnabled') &&
+        isValidOptionalString(data, 'defaultTemplateId', 0, 128) &&
+        isValidOptionalList(data, 'sharedWithUids', 200) &&
+        isValidOptionalListOrMap(data, 'sharedGrants', 200) &&
+        isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'updatedAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'lastLoginAt');
+    }
+
+    function isOrgProtectedFieldsUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'sharedWithUids',
+          'sharedGrants',
+          'designerEnabled'
+        ]) &&
+        (!('ownerUid' in resource.data) || ('ownerUid' in request.resource.data && request.resource.data.ownerUid == resource.data.ownerUid)) &&
+        (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid);
+    }
+
+    function isValidRecord(data) {
+      return isValidOptionalString(data, 'id', 0, 128) &&
+        isValidOptionalString(data, 'templateId', 0, 128) &&
+        isValidOptionalString(data, 'fullName', 0, 200) &&
+        isValidOptionalString(data, 'nameBangla', 0, 200) &&
+        isValidOptionalString(data, 'idNumber', 0, 128) &&
+        isValidOptionalString(data, 'photoUrl', 0, 500000) &&
+        isValidOptionalString(data, 'printStatus', 0, 64) &&
+        isValidOptionalString(data, 'orgId', 0, 128) &&
+        isValidOptionalString(data, 'orgName', 0, 200) &&
+        isValidOptionalMap(data, 'customFields', 100) &&
+        isValidOptionalList(data, 'sharedWithUids', 200) &&
+        isValidOptionalListOrMap(data, 'sharedGrants', 200) &&
+        isValidOptionalString(data, 'sharedFromOrgId', 0, 128) &&
+        isValidOptionalString(data, 'sharedFromEmail', 0, 254) &&
+        isValidOptionalBool(data, 'sharedBySuperAdmin') &&
+        isValidOptionalTimestampOrDateStr(data, 'sharedAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'updatedAt');
+    }
+
+    function isValidTemplate(data) {
+      return isValidOptionalString(data, 'id', 0, 128) &&
+        isValidOptionalString(data, 'name', 0, 200) &&
+        isValidOptionalString(data, 'department', 0, 120) &&
+        isValidOptionalString(data, 'orientation', 0, 32) &&
+        isValidOptionalBool(data, 'isDefault') &&
+        isValidOptionalList(data, 'elements', 200) &&
+        isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'updatedAt');
+    }
+
+    function isValidSetting(data) {
+      return isValidOptionalString(data, 'uid', 0, 128) &&
+        isValidOptionalString(data, 'email', 0, 254) &&
+        isValidOptionalString(data, 'displayName', 0, 120) &&
+        isValidOptionalString(data, 'name', 0, 200) &&
+        isValidOptionalString(data, 'nameBangla', 0, 200) &&
+        isValidOptionalString(data, 'logoUrl', 0, 500000) &&
+        isValidOptionalString(data, 'signatorySignatureUrl', 0, 500000) &&
+        isValidOptionalString(data, 'photoURL', 0, 2048) &&
+        isValidOptionalTimestampOrDateStr(data, 'createdAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'updatedAt') &&
+        isValidOptionalTimestampOrDateStr(data, 'lastLoginAt');
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -168,12 +314,78 @@ service cloud.firestore {
 
     // Organizations collection
     match /organizations/{orgId} {
-      allow read, write: if isSuperAdmin() || (request.auth != null && request.auth.uid == orgId);
-      allow create: if request.auth != null;
+      // Read allowed for Super Admin, org owner, or users granted org-wide live access
+      allow read: if isSuperAdmin() || isOwner(orgId) || isSharedWithOrg(orgId);
 
-      // Subcollections: records, templates, settings
-      match /{subcollection}/{docId} {
-        allow read, write: if isSuperAdmin() || (request.auth != null && request.auth.uid == orgId);
+      // Authenticated users can create their own organization doc; Super Admin can create any org doc
+      allow create: if isSuperAdmin() || (
+        isAuthenticated() &&
+        isValidOrganization(request.resource.data) &&
+        !('sharedWithUids' in request.resource.data) &&
+        !('sharedGrants' in request.resource.data) &&
+        (!('ownerUid' in request.resource.data) || request.resource.data.ownerUid == request.auth.uid)
+      );
+
+      // Only Super Admin or org owner can update (shared users cannot overwrite org ownership, billing, or sharedWithUids)
+      allow update: if isSuperAdmin() || (
+        isOwner(orgId) &&
+        isValidOrganization(request.resource.data) &&
+        isOrgProtectedFieldsUnchanged()
+      );
+
+      // Only Super Admin or org owner can delete
+      allow delete: if isSuperAdmin() || isOwner(orgId);
+
+      // Records subcollection (supports org-wide and record-level live collaborative sharing)
+      match /records/{recordId} {
+        allow read: if isSuperAdmin() ||
+          isOwner(orgId) ||
+          isOrgSharedForSubcollection(orgId) ||
+          isSharedWithRecord();
+
+        allow create: if isValidRecord(request.resource.data) && (
+          isSuperAdmin() ||
+          isOwner(orgId) ||
+          (
+            isOrgSharedForSubcollection(orgId) &&
+            !('sharedWithUids' in request.resource.data) &&
+            !('sharedGrants' in request.resource.data)
+          )
+        );
+
+        allow update: if isValidRecord(request.resource.data) && (
+          isSuperAdmin() ||
+          isOwner(orgId) ||
+          (
+            (isOrgSharedForSubcollection(orgId) || isSharedWithRecord()) &&
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['sharedWithUids', 'sharedGrants'])
+          )
+        );
+
+        allow delete: if isSuperAdmin() ||
+          isOwner(orgId) ||
+          isOrgSharedForSubcollection(orgId) ||
+          isSharedWithRecord();
+      }
+
+      // Templates subcollection (readable by org-wide shared users, writable only by Super Admin or owner)
+      match /templates/{docId} {
+        allow read: if isSuperAdmin() || isOwner(orgId) || isOrgSharedForSubcollection(orgId);
+        allow create, update: if (isSuperAdmin() || isOwner(orgId)) && isValidTemplate(request.resource.data);
+        allow delete: if isSuperAdmin() || isOwner(orgId);
+      }
+
+      // Settings subcollection (readable by org-wide shared users, writable only by Super Admin or owner)
+      match /settings/{docId} {
+        allow read: if isSuperAdmin() || isOwner(orgId) || isOrgSharedForSubcollection(orgId);
+        allow create, update: if (isSuperAdmin() || isOwner(orgId)) && isValidSetting(request.resource.data);
+        allow delete: if isSuperAdmin() || isOwner(orgId);
+      }
+
+      // Shared access grant metadata subcollection (readable by owner & Super Admin, writable only by Super Admin)
+      match /sharedAccess/{docId} {
+        allow read: if isSuperAdmin() || isOwner(orgId);
+        allow write: if isSuperAdmin();
       }
     }
 

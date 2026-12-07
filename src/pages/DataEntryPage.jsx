@@ -75,7 +75,33 @@ export default function DataEntryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const editId = searchParams.get('id');
   const urlOrgId = searchParams.get('orgId');
-  const targetOrgId = isSuperAdmin && urlOrgId ? urlOrgId : currentUser?.uid;
+  const [isSharedTargetOrg, setIsSharedTargetOrg] = useState(false);
+
+  // Verify if urlOrgId belongs to a live-shared grant when a regular user opens an edit link
+  useEffect(() => {
+    async function checkSharedOrg() {
+      if (!urlOrgId || urlOrgId === currentUser?.uid || isSuperAdmin) {
+        setIsSharedTargetOrg(false);
+        return;
+      }
+      if (isFirebaseConfigured && db && currentUser?.uid) {
+        try {
+          const grantSnap = await getDoc(
+            doc(db, 'organizations', currentUser.uid, 'sharedAccess', urlOrgId)
+          );
+          setIsSharedTargetOrg(grantSnap.exists());
+          return;
+        } catch (e) {}
+      }
+      setIsSharedTargetOrg(false);
+    }
+    checkSharedOrg();
+  }, [urlOrgId, currentUser?.uid, isSuperAdmin]);
+
+  const targetOrgId =
+    urlOrgId && (isSuperAdmin || isSharedTargetOrg) ? urlOrgId : currentUser?.uid;
+  const isEditingLiveShared =
+    !isSuperAdmin && isSharedTargetOrg && targetOrgId !== currentUser?.uid;
   const targetOrgObj =
     (allOrganizations || []).find((o) => o.id === targetOrgId) || organization;
 
@@ -387,6 +413,14 @@ export default function DataEntryPage() {
       )}
 
       {/* Header Bar */}
+      {isEditingLiveShared && (
+        <div className="p-3 rounded-2xl bg-indigo-600/15 border border-indigo-500/30 text-indigo-200 text-xs flex items-center justify-between gap-2">
+          <span>
+            <strong>Live Shared Record:</strong> You are editing a shared record owned by another user. Saving updates the shared data for both accounts.
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3">
           <button
