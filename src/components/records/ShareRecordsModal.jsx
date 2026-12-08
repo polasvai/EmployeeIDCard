@@ -47,10 +47,31 @@ export default function ShareRecordsModal({
   // Build unified directory of accounts/organizations
   const accountOptions = useMemo(() => {
     const map = new Map();
+    const emailIndex = new Map();
 
     const addAccount = (entry) => {
-      const orgId = entry.orgId || entry.id || entry.uid;
+      const emailLower = (entry.email || entry.ownerEmail || '').trim().toLowerCase();
+      let orgId = entry.orgId || entry.id || entry.uid;
       if (!orgId || orgId === 'superadmin-hq') return;
+
+      // Merge entries that belong to the same user email so there are no duplicate accounts
+      if (emailLower && emailIndex.has(emailLower)) {
+        const mappedOrgId = emailIndex.get(emailLower);
+        const existing = map.get(mappedOrgId) || {};
+        map.set(mappedOrgId, {
+          orgId: mappedOrgId,
+          uid: entry.uid || existing.uid || mappedOrgId,
+          email: entry.email || entry.ownerEmail || existing.email || '',
+          displayName: entry.displayName || entry.ownerName || existing.displayName || '',
+          orgName: entry.orgName || entry.name || existing.orgName || '',
+        });
+        return;
+      }
+
+      if (emailLower) {
+        emailIndex.set(emailLower, orgId);
+      }
+
       const existing = map.get(orgId) || {};
       map.set(orgId, {
         orgId,
@@ -210,6 +231,19 @@ export default function ShareRecordsModal({
               },
               { merge: true }
             );
+
+            // Also tag existing records with sharedWithUids so record-level queries succeed cleanly
+            if (sourceRecords.length > 0 && sourceRecords.length <= 400) {
+              const batch = writeBatch(db);
+              sourceRecords.forEach((r) => {
+                batch.set(
+                  doc(db, 'organizations', sourceOrgId, 'records', r.id),
+                  { sharedWithUids: arrayUnion(targetUid) },
+                  { merge: true }
+                );
+              });
+              await batch.commit().catch(() => {});
+            }
 
             // Store sharedAccess grant on target user's organization subcollection
             await setDoc(

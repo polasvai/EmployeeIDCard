@@ -66,6 +66,7 @@ export default function RecordsPage() {
   const [orgTemplatesMap, setOrgTemplatesMap] = useState({});
   const [discoveredOrgs, setDiscoveredOrgs] = useState([]);
   const [liveSharedGrants, setLiveSharedGrants] = useState([]);
+  const [sharedAccessError, setSharedAccessError] = useState(null);
   const [shareFilter, setShareFilter] = useState('all'); // 'all' | 'own' | 'shared'
 
   // Modals
@@ -267,15 +268,20 @@ export default function RecordsPage() {
         try {
           const [ownSnap, grantsSnap] = await Promise.all([
             getDocs(collection(db, 'organizations', currentUser.uid, 'records')),
-            getDocs(collection(db, 'organizations', currentUser.uid, 'sharedAccess')).catch(() => null),
+            getDocs(collection(db, 'organizations', currentUser.uid, 'sharedAccess')).catch((err) => {
+              console.warn('sharedAccess read failed:', err);
+              return null;
+            }),
           ]);
 
+          setSharedAccessError(null);
+
           const ownList = ownSnap.docs.map((d) => ({
+            ...d.data(),
             id: d.id,
             orgId: currentUser.uid,
             orgName: organization?.name || 'My Organization',
             isLiveShared: false,
-            ...d.data(),
           }));
 
           const grants = grantsSnap
@@ -284,6 +290,7 @@ export default function RecordsPage() {
           setLiveSharedGrants(grants);
 
           const sharedRecordsAll = [];
+          const shareErrors = [];
           const extraTplMap = { [currentUser.uid]: loadedTemplates };
           const extraOrgs = [
             {
@@ -306,8 +313,24 @@ export default function RecordsPage() {
                           where('sharedWithUids', 'array-contains', currentUser.uid)
                         );
 
-                  const [sRecSnap, sTplSnap, sOrgSnap] = await Promise.all([
-                    getDocs(recQuery),
+                  let sRecSnap = null;
+                  try {
+                    sRecSnap = await getDocs(recQuery);
+                  } catch (primaryErr) {
+                    if (grant.scope === 'all') {
+                      // Fallback to record-level sharedWithUids query
+                      sRecSnap = await getDocs(
+                        query(
+                          collection(db, 'organizations', sOrgId, 'records'),
+                          where('sharedWithUids', 'array-contains', currentUser.uid)
+                        )
+                      );
+                    } else {
+                      throw primaryErr;
+                    }
+                  }
+
+                  const [sTplSnap, sOrgSnap] = await Promise.all([
                     getDocs(collection(db, 'organizations', sOrgId, 'templates')).catch(() => null),
                     getDoc(doc(db, 'organizations', sOrgId)).catch(() => null),
                   ]);
@@ -326,19 +349,26 @@ export default function RecordsPage() {
 
                   sRecSnap.docs.forEach((d) => {
                     sharedRecordsAll.push({
+                      ...d.data(),
                       id: d.id,
                       orgId: sOrgId,
                       orgName: sOrgName,
                       isLiveShared: true,
                       sharedOwnerEmail: grant.sourceEmail || sOrgData.ownerEmail || sOrgName,
-                      ...d.data(),
                     });
                   });
                 } catch (gErr) {
-                  console.warn(`Live shared read notice for ${sOrgId}:`, gErr.message);
+                  console.warn(`Live shared read failed for ${sOrgId}:`, gErr);
+                  shareErrors.push(
+                    `${grant.sourceEmail || sOrgId}: ${gErr?.code || gErr?.message || 'Permission denied'}`
+                  );
                 }
               })
             );
+          }
+
+          if (shareErrors.length > 0) {
+            setSharedAccessError(shareErrors.join(' | '));
           }
 
           setOrgTemplatesMap(extraTplMap);
@@ -780,6 +810,22 @@ export default function RecordsPage() {
           </button>
         </div>
       </div>
+
+      {/* Shared Access Firestore Rules Diagnostic Alert */}
+      {!isSuperAdmin && sharedAccessError && (
+        <div className="bg-amber-950/50 border border-amber-500/40 rounded-2xl p-3.5 sm:p-4 text-xs text-amber-200 flex items-start gap-3 shadow-lg">
+          <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold text-amber-100">
+              Live Shared Records Blocked by Firestore Security Rules
+            </p>
+            <p className="text-amber-200/90 leading-relaxed">
+              A Live Share grant exists ({sharedAccessError}), but Firestore denied cross-organization read access.
+              Please ask the Super Admin to publish the updated <code className="px-1 py-0.5 rounded bg-slate-900 font-mono text-[11px]">firestore.rules</code> in Firebase Console (&quot;Firestore Database &rarr; Rules &rarr; Publish&quot;), or use <strong>Copy Records</strong> share mode.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Regular User Live Shared Filter Bar (shown when user has shared access grants) */}
       {!isSuperAdmin && liveSharedGrants.length > 0 && (
