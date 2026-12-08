@@ -472,6 +472,8 @@ export default function RecordsPage() {
         await batch.commit();
       } catch (err) {
         console.error('Delete error from Firestore:', err);
+        showToast(`Failed to delete from database: ${err?.message || 'Permission error'}`, 'error');
+        return;
       }
     }
 
@@ -499,12 +501,14 @@ export default function RecordsPage() {
       try {
         const targetOrg = activeCropRecord.orgId || currentUser.uid;
         const docRef = doc(db, 'organizations', targetOrg, 'records', activeCropRecord.id);
-        await setDoc(docRef, { photoUrl }, { merge: true });
+        await setDoc(docRef, { photoUrl, updatedAt: serverTimestamp() }, { merge: true });
         const orgObj =
           companyOptions.find((o) => o.id === targetOrg) || organization || {};
         await syncRecordToPublicCard({ ...activeCropRecord, photoUrl, orgId: targetOrg }, orgObj);
       } catch (e) {
         console.error('Error updating record photo in firestore:', e);
+        showToast(`Photo database sync failed: ${e?.message || 'Permission error'}`, 'error');
+        return;
       }
     }
 
@@ -597,7 +601,7 @@ export default function RecordsPage() {
         ).catch(() => {});
       } catch (err) {
         console.warn('Firestore ID number update error:', err);
-        showToast('Updated locally, but Firestore sync encountered an error.', 'error');
+        showToast(`Database update failed: ${err?.message || 'Permission error'}`, 'error');
         return;
       }
     }

@@ -78,26 +78,44 @@ export default function DataEntryPage() {
   const editId = searchParams.get('id');
   const urlOrgId = searchParams.get('orgId');
   const [isSharedTargetOrg, setIsSharedTargetOrg] = useState(false);
+  const [checkingSharedOrg, setCheckingSharedOrg] = useState(
+    Boolean(urlOrgId && urlOrgId !== currentUser?.uid && !isSuperAdmin)
+  );
+  const [loadedTargetOrg, setLoadedTargetOrg] = useState(null);
 
   // Verify if urlOrgId belongs to a live-shared grant when a regular user opens an edit link
   useEffect(() => {
+    let active = true;
     async function checkSharedOrg() {
       if (!urlOrgId || urlOrgId === currentUser?.uid || isSuperAdmin) {
-        setIsSharedTargetOrg(false);
+        if (active) {
+          setIsSharedTargetOrg(false);
+          setCheckingSharedOrg(false);
+        }
         return;
       }
       if (isFirebaseConfigured && db && currentUser?.uid) {
+        if (active) setCheckingSharedOrg(true);
         try {
           const grantSnap = await getDoc(
             doc(db, 'organizations', currentUser.uid, 'sharedAccess', urlOrgId)
           );
-          setIsSharedTargetOrg(grantSnap.exists());
+          if (active) {
+            setIsSharedTargetOrg(grantSnap.exists());
+            setCheckingSharedOrg(false);
+          }
           return;
         } catch (e) {}
       }
-      setIsSharedTargetOrg(false);
+      if (active) {
+        setIsSharedTargetOrg(false);
+        setCheckingSharedOrg(false);
+      }
     }
     checkSharedOrg();
+    return () => {
+      active = false;
+    };
   }, [urlOrgId, currentUser?.uid, isSuperAdmin]);
 
   const targetOrgId =
@@ -105,7 +123,9 @@ export default function DataEntryPage() {
   const isEditingLiveShared =
     !isSuperAdmin && isSharedTargetOrg && targetOrgId !== currentUser?.uid;
   const targetOrgObj =
-    (allOrganizations || []).find((o) => o.id === targetOrgId) || organization;
+    loadedTargetOrg ||
+    (allOrganizations || []).find((o) => o.id === targetOrgId) ||
+    organization;
 
   const [liveEnabledFields, setLiveEnabledFields] = useState(null);
   const activeOrgEnabledFields = Array.isArray(liveEnabledFields)
@@ -146,24 +166,30 @@ export default function DataEntryPage() {
 
   // Load templates & existing record (if editing)
   useEffect(() => {
+    if (checkingSharedOrg) return;
+
     async function initData() {
       // 1. Load live org settings (enabledFields) & templates (Firestore first, then localStorage)
       let loadedTemplates = DEFAULT_TEMPLATES;
+      let resolvedOrgData = null;
       if (isFirebaseConfigured && db && targetOrgId) {
         try {
           const [tSnap, orgSnap] = await Promise.all([
-            getDocs(collection(db, 'organizations', targetOrgId, 'templates')),
+            getDocs(collection(db, 'organizations', targetOrgId, 'templates')).catch(() => null),
             getDoc(doc(db, 'organizations', targetOrgId)).catch(() => null),
           ]);
           if (orgSnap?.exists()) {
             const orgData = orgSnap.data() || {};
+            resolvedOrgData = { id: orgSnap.id, ...orgData };
+            setLoadedTargetOrg(resolvedOrgData);
             setLiveEnabledFields(
               Array.isArray(orgData.enabledFields) ? orgData.enabledFields : null
             );
           } else {
+            setLoadedTargetOrg(null);
             setLiveEnabledFields(null);
           }
-          if (!tSnap.empty) {
+          if (tSnap && !tSnap.empty) {
             loadedTemplates = tSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
             if (targetOrgId === currentUser?.uid) {
               localStorage.setItem('id_studio_templates', JSON.stringify(loadedTemplates));
@@ -186,6 +212,7 @@ export default function DataEntryPage() {
       setTemplates(loadedTemplates);
 
       const defaultTplId =
+        resolvedOrgData?.defaultTemplateId ||
         targetOrgObj?.defaultTemplateId ||
         localStorage.getItem('id_studio_default_template_id') ||
         '';
@@ -201,11 +228,11 @@ export default function DataEntryPage() {
             const docRef = doc(db, 'organizations', targetOrgId, 'records', editId);
             const snap = await getDoc(docRef);
             if (snap.exists()) {
-              const data = snap.data();
+              const { sharedWithUids: _swu, sharedGrants: _sg, ...cleanData } = snap.data() || {};
               const rec = {
                 ...INITIAL_FORM,
-                ...data,
-                ...(data.customFields || {}),
+                ...cleanData,
+                ...(cleanData.customFields || {}),
               };
               setFormData(rec);
               const matchedTemplate =
@@ -243,7 +270,7 @@ export default function DataEntryPage() {
       }
     }
     initData();
-  }, [editId, targetOrgId, targetOrgObj?.defaultTemplateId]);
+  }, [editId, targetOrgId, checkingSharedOrg, targetOrgObj?.defaultTemplateId]);
 
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -274,9 +301,16 @@ export default function DataEntryPage() {
   };
 
   const saveRecord = async () => {
+    if (checkingSharedOrg) {
+      showToast('Loading shared access permissions, please try again in a moment.', 'error');
+      return null;
+    }
     const needName = isFieldEnabled('fullName');
     const needId = isFieldEnabled('idNumber');
-    if ((needName && !formData.fullName.trim()) || (needId && !formData.idNumber.trim())) {
+    const cleanFullName = String(formData.fullName || '').trim();
+    const cleanBanglaName = String(formData.nameBangla || '').trim();
+    const cleanIdNumber = String(formData.idNumber || '').trim();
+    if ((needName && !cleanFullName) || (needId && !cleanIdNumber)) {
       showToast('Please fill in the required identity fields.', 'error');
       return null;
     }
@@ -287,56 +321,63 @@ export default function DataEntryPage() {
     const recordToSave = {
       id: recordId,
       templateId: formData.templateId || 'tpl-corporate',
-      fullName: formData.fullName.trim(),
-      nameBangla: formData.nameBangla.trim(),
-      idNumber: formData.idNumber.trim(),
+      fullName: cleanFullName,
+      nameBangla: cleanBanglaName,
+      idNumber: cleanIdNumber,
       photoUrl: formData.photoUrl || null,
       printStatus: formData.printStatus || 'pending',
       createdAt: formData.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       customFields: {
-        nameBangla: formData.nameBangla.trim(),
-        gender: formData.gender,
-        dateOfBirth: formData.dateOfBirth,
-        bloodGroup: formData.bloodGroup,
-        nationality: formData.nationality,
-        nationalId: formData.nationalId,
-        fatherName: formData.fatherName,
-        motherName: formData.motherName,
-        spouseName: formData.spouseName,
-        maritalStatus: formData.maritalStatus,
-        religion: formData.religion,
-        district: formData.district,
-        department: formData.department,
-        designation: formData.designation,
-        roleType: formData.roleType,
-        campus: formData.campus,
-        joiningDate: formData.joiningDate,
-        validThru: formData.validThru,
-        reportingManager: formData.reportingManager,
-        phone: formData.phone,
-        email: formData.email,
-        emergencyContactName: formData.emergencyContactName,
-        emergencyContactRelation: formData.emergencyContactRelation,
-        emergencyPhone: formData.emergencyPhone,
-        address: formData.address,
-        rfid: formData.rfid,
-        barcodePayload: formData.barcodePayload || formData.idNumber,
-        notes: formData.notes,
-        status: formData.status,
+        nameBangla: cleanBanglaName,
+        gender: formData.gender || '',
+        dateOfBirth: formData.dateOfBirth || '',
+        bloodGroup: formData.bloodGroup || '',
+        nationality: formData.nationality || '',
+        nationalId: formData.nationalId || '',
+        fatherName: formData.fatherName || '',
+        motherName: formData.motherName || '',
+        spouseName: formData.spouseName || '',
+        maritalStatus: formData.maritalStatus || '',
+        religion: formData.religion || '',
+        district: formData.district || '',
+        department: formData.department || '',
+        designation: formData.designation || '',
+        roleType: formData.roleType || '',
+        campus: formData.campus || '',
+        joiningDate: formData.joiningDate || '',
+        validThru: formData.validThru || '',
+        reportingManager: formData.reportingManager || '',
+        phone: formData.phone || '',
+        email: formData.email || '',
+        emergencyContactName: formData.emergencyContactName || '',
+        emergencyContactRelation: formData.emergencyContactRelation || '',
+        emergencyPhone: formData.emergencyPhone || '',
+        address: formData.address || '',
+        rfid: formData.rfid || '',
+        barcodePayload: formData.barcodePayload || cleanIdNumber,
+        notes: formData.notes || '',
+        status: formData.status || 'active',
       },
     };
 
-    // 1. Firebase save
+    // 1. Firebase save (merge: true preserves sharedWithUids, sharedGrants, and sharing metadata)
     if (isFirebaseConfigured && db && targetOrgId) {
       try {
         const docRef = doc(db, 'organizations', targetOrgId, 'records', recordId);
-        await setDoc(docRef, {
+        const firestorePayload = {
           ...recordToSave,
           orgId: targetOrgId,
-          createdBy: formData.createdBy || currentUser?.email || '',
+          orgName: targetOrgObj?.name || formData.orgName || '',
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (formData.createdBy) {
+          firestorePayload.createdBy = formData.createdBy;
+        } else if (!isEditingLiveShared && currentUser?.email) {
+          firestorePayload.createdBy = currentUser.email;
+        }
+
+        await setDoc(docRef, firestorePayload, { merge: true });
 
         // Mirror public verification summary (with full company profile) for instant QR code verification
         try {
@@ -346,13 +387,20 @@ export default function DataEntryPage() {
             buildPublicCardPayload(
               { ...recordToSave, orgId: targetOrgId },
               targetOrgObj || { name: currentUser?.displayName || 'ID Card Studio Client' }
-            )
+            ),
+            { merge: true }
           );
         } catch (pubErr) {
           console.warn('Could not mirror to public_cards:', pubErr);
         }
       } catch (err) {
         console.error('Firestore save failed:', err);
+        setLoading(false);
+        showToast(
+          `Failed to save record in database: ${err?.message || 'Permission denied'}`,
+          'error'
+        );
+        return null;
       }
     }
 
