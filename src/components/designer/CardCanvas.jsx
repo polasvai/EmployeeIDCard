@@ -77,6 +77,21 @@ function CanvasImageElement({ elem, isSelected, onSelect, onChange, companyName,
     img.onload = () => {
       if (active) setImageObj(img);
     };
+    img.onerror = () => {
+      if (!active) return;
+      console.warn(`Failed to load ${elem.type} image:`, img.src);
+      if (elem.type === 'signature') {
+        const fallback = new window.Image();
+        fallback.onload = () => active && setImageObj(fallback);
+        fallback.src =
+          'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="110"><rect x="4" y="4" width="292" height="102" rx="12" fill="%23fff1f2" fill-opacity="0.7" stroke="%23fb7185" stroke-width="4" stroke-dasharray="10 6"/><path d="M45 68 Q 90 25, 130 62 T 215 48 T 255 60" fill="none" stroke="%231e293b" stroke-width="5" stroke-linecap="round"/><text x="150" y="92" font-family="sans-serif" font-size="14" font-weight="bold" fill="%23e11d48" text-anchor="middle">AUTHORIZED SIGNATURE</text></svg>';
+      } else if (elem.type === 'companyLogo') {
+        const fallback = new window.Image();
+        fallback.onload = () => active && setImageObj(fallback);
+        fallback.src =
+          'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect x="4" y="4" width="192" height="192" rx="16" fill="%23ecfeff" stroke="%2306b6d4" stroke-width="6" stroke-dasharray="12 8"/><text x="100" y="96" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230891b2" text-anchor="middle">COMPANY</text><text x="100" y="122" font-family="sans-serif" font-size="18" font-weight="bold" fill="%230891b2" text-anchor="middle">LOGO</text></svg>';
+      }
+    };
 
     return () => {
       active = false;

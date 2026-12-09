@@ -44,6 +44,7 @@ export default function CompanyInfoForm({ onSaved }) {
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingSignature, setUploadingSignature] = useState(false);
+  const [sigLoadError, setSigLoadError] = useState(false);
   const [toast, setToast] = useState(null);
 
   // Sync with organization in auth
@@ -121,6 +122,7 @@ export default function CompanyInfoForm({ onSaved }) {
         orgId: organization?.id || currentUser?.uid || 'org',
       });
       const updated = { ...formData, signatorySignatureUrl: res.url };
+      setSigLoadError(false);
       setFormData(updated);
       await updateCompanyInfo(updated);
       showToast('Authorized signature uploaded & saved successfully!');
@@ -399,12 +401,18 @@ export default function CompanyInfoForm({ onSaved }) {
               <label className="block text-slate-300 font-medium mb-1.5">Authorized Signature Image</label>
               <div className="flex items-center gap-4">
                 <div className="w-44 h-16 rounded-xl bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-2 shadow-inner">
-                  {formData.signatorySignatureUrl ? (
+                  {formData.signatorySignatureUrl && !sigLoadError ? (
                     <img
                       src={formData.signatorySignatureUrl}
                       alt="Signature Preview"
+                      onLoad={() => setSigLoadError(false)}
+                      onError={() => setSigLoadError(true)}
                       className="max-h-full max-w-full object-contain"
                     />
+                  ) : sigLoadError ? (
+                    <span className="text-[10px] text-rose-500 font-medium text-center px-1">
+                      Failed to load image — please re-upload
+                    </span>
                   ) : (
                     <span className="text-[10px] text-slate-400 italic">No signature uploaded</span>
                   )}

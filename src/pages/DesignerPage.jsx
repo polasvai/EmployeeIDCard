@@ -59,6 +59,7 @@ export default function DesignerPage() {
   );
   const [loadingOrgTemplates, setLoadingOrgTemplates] = useState(false);
   const [settingDefault, setSettingDefault] = useState(false);
+  const [liveOrgProfile, setLiveOrgProfile] = useState(null);
 
   const [currentSide, setCurrentSide] = useState('front'); // 'front' | 'back'
   const [selectedId, setSelectedId] = useState(null);
@@ -83,6 +84,7 @@ export default function DesignerPage() {
   const isEditingOwnOrg = !targetOrgId || targetOrgId === currentUser?.uid;
 
   const selectedCompanyObj =
+    liveOrgProfile ||
     (allOrganizations || []).find((o) => o.id === targetOrgId) ||
     (isEditingOwnOrg ? organization : null);
   const selectedCompanyName =
@@ -105,13 +107,27 @@ export default function DesignerPage() {
 
       if (isFirebaseConfigured && db) {
         try {
-          const [tSnap, orgSnap] = await Promise.all([
+          const [tSnap, orgSnap, companySnap] = await Promise.all([
             getDocs(collection(db, 'organizations', targetOrgId, 'templates')),
             getDoc(doc(db, 'organizations', targetOrgId)),
+            getDoc(doc(db, 'organizations', targetOrgId, 'settings', 'companyInfo')).catch(() => null),
           ]);
 
+          const orgData = orgSnap.exists() ? orgSnap.data() || {} : {};
+          const companyData = companySnap?.exists() ? companySnap.data() || {} : {};
+          if (orgSnap.exists() || companySnap?.exists()) {
+            setLiveOrgProfile({
+              ...companyData,
+              ...orgData,
+              id: targetOrgId,
+            });
+          } else {
+            setLiveOrgProfile(null);
+          }
+
           const orgDefaultId =
-            (orgSnap.exists() ? orgSnap.data()?.defaultTemplateId : null) ||
+            orgData.defaultTemplateId ||
+            companyData.defaultTemplateId ||
             (allOrganizations || []).find((o) => o.id === targetOrgId)?.defaultTemplateId ||
             '';
 

@@ -388,13 +388,34 @@ export function AuthProvider({ children }) {
       user.role === 'superadmin' || user.email?.toLowerCase() === SUPERADMIN_EMAIL.toLowerCase();
 
     if (isSuper) {
-      const adminOrg = {
+      let adminOrg = {
         id: 'superadmin-hq',
         name: 'Super Admin Production HQ',
         ownerUid: user.uid,
         ownerEmail: user.email,
         designerEnabled: true,
       };
+      if (isFirebaseConfigured && db && user.uid && user.uid !== 'superadmin-master') {
+        try {
+          const [orgSnap, companySnap] = await Promise.all([
+            getDoc(doc(db, 'organizations', user.uid)).catch(() => null),
+            getDoc(doc(db, 'organizations', user.uid, 'settings', 'companyInfo')).catch(() => null),
+          ]);
+          const companyData = companySnap?.exists() ? companySnap.data() || {} : {};
+          const orgData = orgSnap?.exists() ? orgSnap.data() || {} : {};
+          adminOrg = {
+            ...companyData,
+            ...orgData,
+            ...adminOrg,
+            name: orgData.name || companyData.name || adminOrg.name,
+            logoUrl: orgData.logoUrl || companyData.logoUrl || '',
+            signatorySignatureUrl:
+              orgData.signatorySignatureUrl || companyData.signatorySignatureUrl || '',
+            signatoryName: orgData.signatoryName || companyData.signatoryName || '',
+            signatoryTitle: orgData.signatoryTitle || companyData.signatoryTitle || '',
+          };
+        } catch (e) {}
+      }
       setOrganization(adminOrg);
       await syncUserProfileInFirestore(user, adminOrg, options.authProvider);
       await refreshAdminDirectory();
@@ -431,6 +452,15 @@ export function AuthProvider({ children }) {
 
       if (orgSnap.exists()) {
         const existingData = orgSnap.data() || {};
+        let companyData = {};
+        try {
+          const companySnap = await getDoc(
+            doc(db, 'organizations', user.uid, 'settings', 'companyInfo')
+          ).catch(() => null);
+          if (companySnap?.exists()) {
+            companyData = companySnap.data() || {};
+          }
+        } catch (e) {}
         // Keep owner metadata fresh on login
         const ownerPatch = {
           ownerUid: user.uid,
@@ -441,7 +471,12 @@ export function AuthProvider({ children }) {
         };
         await setDoc(orgRef, ownerPatch, { merge: true }).catch(() => {});
 
-        const orgData = { id: orgSnap.id, ...existingData, ...ownerPatch };
+        const orgData = {
+          id: orgSnap.id,
+          ...companyData,
+          ...existingData,
+          ...ownerPatch,
+        };
         setOrganization(orgData);
         await syncUserProfileInFirestore(user, orgData, options.authProvider);
         return orgData;
@@ -756,6 +791,7 @@ export function AuthProvider({ children }) {
         await setDoc(settingsRef, updates, { merge: true });
       } catch (e) {
         console.warn('Firestore org update failed:', e);
+        throw e;
       }
     } else {
       localStorage.setItem(LOCAL_STORAGE_KEY_ORG, JSON.stringify(updated));

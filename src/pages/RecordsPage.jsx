@@ -128,19 +128,21 @@ export default function RecordsPage() {
           const orgResults = await Promise.all(
             orgsSnap.docs.map(async (orgDoc) => {
               const orgData = orgDoc.data() || {};
-              const orgName = orgData.name || orgData.ownerEmail || orgDoc.id;
-              const orgEmail = orgData.ownerEmail || orgData.email || '';
-              if (orgEmail) {
-                uidEmailMap[orgDoc.id] = orgEmail;
-                if (orgData.ownerUid) uidEmailMap[orgData.ownerUid] = orgEmail;
-              }
-              orgList.push({ id: orgDoc.id, ...orgData, name: orgName });
-
-              const [recsSnap, tplsSnap, grantsSnap] = await Promise.all([
+              const [recsSnap, tplsSnap, grantsSnap, companySnap] = await Promise.all([
                 getDocs(collection(db, 'organizations', orgDoc.id, 'records')),
                 getDocs(collection(db, 'organizations', orgDoc.id, 'templates')).catch(() => null),
                 getDocs(collection(db, 'organizations', orgDoc.id, 'sharedAccess')).catch(() => null),
+                getDoc(doc(db, 'organizations', orgDoc.id, 'settings', 'companyInfo')).catch(() => null),
               ]);
+              const companyData = companySnap?.exists() ? companySnap.data() || {} : {};
+              const mergedOrgData = { ...companyData, ...orgData };
+              const orgName = mergedOrgData.name || mergedOrgData.ownerEmail || orgDoc.id;
+              const orgEmail = mergedOrgData.ownerEmail || mergedOrgData.email || '';
+              if (orgEmail) {
+                uidEmailMap[orgDoc.id] = orgEmail;
+                if (mergedOrgData.ownerUid) uidEmailMap[mergedOrgData.ownerUid] = orgEmail;
+              }
+              orgList.push({ id: orgDoc.id, ...mergedOrgData, name: orgName });
 
               if (tplsSnap && !tplsSnap.empty) {
                 tplMapByOrg[orgDoc.id] = tplsSnap.docs.map((td) => ({ id: td.id, ...td.data() }));
