@@ -85,7 +85,10 @@ export function getActiveStorageProvider() {
  * @returns {Promise<{ url: string, provider: string }>}
  */
 export async function uploadPortraitPhoto({ blob, dataUrl, recordId = 'temp', orgId = 'default' }) {
-  const safeFilename = `${orgId}_${recordId}_${Date.now()}.jpg`;
+  const isPng = blob?.type === 'image/png';
+  const ext = isPng ? 'png' : 'jpg';
+  const contentType = isPng ? 'image/png' : 'image/jpeg';
+  const safeFilename = `${orgId}_${recordId}_${Date.now()}.${ext}`;
 
   // 1. Cloudflare R2 Storage (Direct or via Cloudflare Worker)
   if (isCloudflareStorageConfigured && blob) {
@@ -129,7 +132,7 @@ export async function uploadPortraitPhoto({ blob, dataUrl, recordId = 'temp', or
     try {
       const photoRef = ref(storage, `organizations/${orgId}/photos/${safeFilename}`);
       await uploadBytes(photoRef, blob, {
-        contentType: 'image/jpeg',
+        contentType,
         cacheControl: 'public, max-age=31536000',
       });
       const downloadUrl = await getDownloadURL(photoRef);

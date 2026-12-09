@@ -78,22 +78,25 @@ export default function CompanyInfoForm({ onSaved }) {
     setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
-  // Upload Logo to Cloudflare R2 / Storage
+  // Upload Logo to Cloudflare R2 / Storage (preserving PNG transparency)
   const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
 
     setUploadingLogo(true);
     try {
-      const compressed = await compressImageFile(file, 400, 400, 0.9);
+      const compressed = await compressImageFile(file, 400, 400, 0.92, true);
       const res = await uploadPortraitPhoto({
         blob: compressed.blob,
         dataUrl: compressed.dataUrl,
         recordId: 'company_logo',
         orgId: organization?.id || currentUser?.uid || 'org',
       });
-      handleInputChange('logoUrl', res.url);
-      showToast('Company logo uploaded successfully!');
+      const updated = { ...formData, logoUrl: res.url };
+      setFormData(updated);
+      await updateCompanyInfo(updated);
+      showToast('Company logo uploaded & saved successfully!');
     } catch (err) {
       console.error('Logo upload error:', err);
       showToast('Failed to upload logo: ' + err.message, 'error');
@@ -102,22 +105,25 @@ export default function CompanyInfoForm({ onSaved }) {
     }
   };
 
-  // Upload Signature to Cloudflare R2 / Storage
+  // Upload Signature to Cloudflare R2 / Storage (preserving PNG transparency)
   const handleSignatureUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
 
     setUploadingSignature(true);
     try {
-      const compressed = await compressImageFile(file, 400, 200, 0.9);
+      const compressed = await compressImageFile(file, 400, 200, 0.92, true);
       const res = await uploadPortraitPhoto({
         blob: compressed.blob,
         dataUrl: compressed.dataUrl,
         recordId: 'company_signatory',
         orgId: organization?.id || currentUser?.uid || 'org',
       });
-      handleInputChange('signatorySignatureUrl', res.url);
-      showToast('Authorized signature uploaded successfully!');
+      const updated = { ...formData, signatorySignatureUrl: res.url };
+      setFormData(updated);
+      await updateCompanyInfo(updated);
+      showToast('Authorized signature uploaded & saved successfully!');
     } catch (err) {
       console.error('Signature upload error:', err);
       showToast('Failed to upload signature: ' + err.message, 'error');
@@ -392,15 +398,15 @@ export default function CompanyInfoForm({ onSaved }) {
             <div>
               <label className="block text-slate-300 font-medium mb-1.5">Authorized Signature Image</label>
               <div className="flex items-center gap-4">
-                <div className="w-44 h-16 rounded-xl bg-slate-950 border border-slate-700 flex items-center justify-center overflow-hidden p-2">
+                <div className="w-44 h-16 rounded-xl bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-2 shadow-inner">
                   {formData.signatorySignatureUrl ? (
                     <img
                       src={formData.signatorySignatureUrl}
                       alt="Signature Preview"
-                      className="max-h-full max-w-full object-contain filter invert"
+                      className="max-h-full max-w-full object-contain"
                     />
                   ) : (
-                    <span className="text-[10px] text-slate-500 italic">No signature uploaded</span>
+                    <span className="text-[10px] text-slate-400 italic">No signature uploaded</span>
                   )}
                 </div>
 
@@ -536,11 +542,13 @@ export default function CompanyInfoForm({ onSaved }) {
               {formData.signatorySignatureUrl && (
                 <div className="pt-2 border-t border-slate-800/80 flex items-center justify-end">
                   <div className="text-right">
-                    <img
-                      src={formData.signatorySignatureUrl}
-                      alt="Sign"
-                      className="h-6 object-contain inline-block filter invert opacity-90"
-                    />
+                    <div className="inline-block bg-white/95 rounded px-2 py-0.5 mb-0.5">
+                      <img
+                        src={formData.signatorySignatureUrl}
+                        alt="Sign"
+                        className="h-6 object-contain inline-block"
+                      />
+                    </div>
                     <p className="text-[8px] text-slate-400 block border-t border-slate-700/80 mt-0.5 pt-0.5">
                       {formData.signatoryTitle || 'Authorized Signatory'}
                     </p>

@@ -149,9 +149,49 @@ export async function renderCardSideToCanvas(template, side, record, options = {
         if (align === 'center') drawX = elemX + elemW / 2;
         if (align === 'right') drawX = elemX + elemW;
 
-        // Support multiline text
-        const lines = String(textContent).split('\n');
-        const lineHeight = fontSize * (elem.lineHeight || 1.3);
+        // Word-wrap each paragraph to elemW so PDF matches Konva canvas preview wrapping
+        const wrapParagraph = (paragraph, maxWidth) => {
+          if (!paragraph) return [''];
+          if (!maxWidth || maxWidth <= 0) return [paragraph];
+          const words = paragraph.split(/\s+/);
+          const wrapped = [];
+          let currentLine = '';
+
+          for (const word of words) {
+            if (!word) continue;
+            const candidate = currentLine ? `${currentLine} ${word}` : word;
+            if (ctx.measureText(candidate).width <= maxWidth) {
+              currentLine = candidate;
+            } else {
+              if (currentLine) {
+                wrapped.push(currentLine);
+                currentLine = '';
+              }
+              if (ctx.measureText(word).width <= maxWidth) {
+                currentLine = word;
+              } else {
+                // Break overly long unbroken tokens (e.g. URLs/emails) at character boundary
+                let chunk = '';
+                for (const ch of word) {
+                  const nextChunk = chunk + ch;
+                  if (ctx.measureText(nextChunk).width > maxWidth && chunk) {
+                    wrapped.push(chunk);
+                    chunk = ch;
+                  } else {
+                    chunk = nextChunk;
+                  }
+                }
+                currentLine = chunk;
+              }
+            }
+          }
+          if (currentLine) wrapped.push(currentLine);
+          return wrapped.length > 0 ? wrapped : [''];
+        };
+
+        const paragraphs = String(textContent).split('\n');
+        const lines = paragraphs.flatMap((p) => wrapParagraph(p, elemW));
+        const lineHeight = fontSize * (elem.lineHeight || 1.2);
         lines.forEach((line, index) => {
           ctx.fillText(line, drawX, elemY + index * lineHeight);
         });
